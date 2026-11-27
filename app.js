@@ -8,6 +8,10 @@
  * rules:   {normalisedNote: catId}  learned from your categorising, used on CSV import
  */
 const KEY = 'budget.v1';
+const CLOUD_CONFIG = (() => { try { return JSON.parse(localStorage.getItem('budget.sync.config') || '{}'); } catch (e) { return {}; } })();
+let cloudClient = null, cloudUser = null, cloudVersion = null, cloudMessage = 'Not connected';
+let cloudConflict = null, pendingInitialCloud = null, cloudTimer = null, cloudBusy = false, cloudDirty = false, cloudChanges = 0, handledCloudUser = '';
+const CLOUD_TABLE = 'budget_sync';
 const DEFAULT_ACCOUNTS = ['Cheque Account', 'Discovery CC', 'Nedbank R110', 'Nedbank R100', 'Nedbank R66', 'Nedbank R45'];
 const GROUP_DEFS = [
   ['income', 'Income', 'income', '#10b981', ['Salaries & Wages', 'Interest', 'Friends & Family', 'Cash', 'Other income']],
@@ -70,7 +74,9 @@ let saveWarned = false;
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { if (!saveWarned) { saveWarned = true; alert('Could not save to this browser (storage blocked or full). Export a backup from Settings.'); } }
+  queueCloudSave();
 }
+
 
 /* ============ Helpers ============ */
 const $ = (s, el = document) => el.querySelector(s);
@@ -313,12 +319,36 @@ function reportsView() {
   <h2>Last 12 periods</h2><div class="card"><table><tr><th>Period</th><th>Income</th><th>Spent</th><th>Net</th></tr>${histRows}</table></div>`;
 }
 
+function syncPanel() {
+  const configured = !!(CLOUD_CONFIG.url && CLOUD_CONFIG.anonKey);
+  let body = '';
+  if (!configured) body = `<div class="small mute">Create a Supabase project, run the setup SQL file, then enter its URL and publishable key here. Repeat this setup on your other device. Your budget data stays in this browser until you sign in.</div>
+    <form data-form="sync-config"><label for="sync-url">Project URL</label><input id="sync-url" name="url" type="url" inputmode="url" autocomplete="url" placeholder="https://your-project.supabase.co" required>
+    <label for="sync-key">Publishable key</label><input id="sync-key" name="anonKey" type="text" autocomplete="off" required>
+    <button class="btn" type="submit">Connect sync service</button></form>
+    <div class="small mute">Use the publishable key only. Never enter a secret or service-role key. Your budget is stored in your Supabase project and protected by its per-user database rules.</div>`;
+  else if (!cloudClient) body = '<div class="small mute">The sync service could not load. Check your internet connection and reload.</div>';
+  else if (!cloudUser) body = `<div class="small mute">Sign in with the same account on your iPhone and Mac.</div>
+    <form data-form="sync-auth"><label for="sync-email">Email</label><input id="sync-email" type="email" name="email" autocomplete="email" required>
+    <label for="sync-password">Password</label><input id="sync-password" type="password" name="password" autocomplete="current-password" minlength="8" required>
+    <button class="btn" type="submit" name="cloud-action" value="signin">Sign in</button>
+    <button class="btn ghost" type="submit" name="cloud-action" value="signup">Create sync account</button></form>`;
+  else {
+    body = `<div class="small mute">Signed in as ${esc(cloudUser.email || 'your account')}.</div><div class="small" style="margin-top:8px">${esc(cloudMessage)}</div>
+      ${pendingInitialCloud ? '<div class="small mute" style="margin-top:10px">This browser and cloud already contain data. Choose which copy to keep.</div><button class="btn" data-action="use-cloud-copy">Use cloud copy on this device</button><button class="btn ghost" data-action="replace-cloud-copy">Replace cloud copy with this device</button>' : ''}
+      ${cloudConflict ? '<div class="small mute" style="margin-top:10px">The other device has newer changes. Choose which copy to keep.</div><button class="btn" data-action="use-cloud-copy">Use newer cloud copy</button><button class="btn ghost" data-action="replace-cloud-copy">Keep this device and update cloud</button>' : ''}
+      <div class="btns"><button class="btn ghost" data-action="sync-now" ${pendingInitialCloud || cloudConflict ? 'disabled' : ''}>Sync now</button><button class="btn ghost" data-action="sync-signout">Sign out</button></div>`;
+  }
+  return `<div class="card"><b>Sync between devices</b><div class="small mute" style="margin:4px 0 8px">Use the same sign-in on your iPhone and Mac. Changes sync while the app is open.</div>${body}</div>`;
+}
+
 function settingsView() {
   const startOpts = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${S.settings.startDay === i + 1 ? 'selected' : ''}>${i + 1}${['st', 'nd', 'rd'][i] || 'th'}</option>`).join('');
   const groups = S.groups.map(g => `<button class="list-btn" data-action="edit-group" data-id="${g.id}"><span><span class="dot" style="display:inline-block;background:${g.color};margin-right:10px"></span>${esc(g.name)}</span><span class="mute small">${groupCats(g).length} categories · ${g.type}</span></button>`).join('');
   return `<h1>Settings</h1>
   <div class="card"><b>Budget period</b><div class="small mute">Your budget month starts on this day. Use your pay day (e.g. 25th) for pay-cycle budgeting.</div>
     <label for="startDay">Period starts on the</label><select id="startDay">${startOpts}</select></div>
+  ${syncPanel()}
   <div class="card"><b>Accounts</b><div class="small mute" style="margin-bottom:6px">These names are used when importing statements and recording transfers. Tap a name to rename it.</div>${S.accounts.map((a, i) => `<button class="list-btn" data-action="rename-account" data-index="${i}"><span>${esc(a)}</span><span class="mute small">Rename</span></button>`).join('')}
     <button class="btn ghost" data-action="add-account">Add account</button></div>
   <div class="card"><b>Categories</b><div class="small mute" style="margin-bottom:6px">Tap a group to rename it, add or remove categories.</div>${groups}
@@ -328,7 +358,7 @@ function settingsView() {
     <div class="btns"><button class="btn ghost" data-action="export-csv">Export CSV</button><button class="btn ghost" data-action="import-csv">Import bank CSV</button></div>
     <button class="btn ghost" data-action="demo">Load sample data</button>
     <button class="btn danger" data-action="wipe">Delete all data</button></div>
-  <div class="small mute" style="text-align:center">App version 7 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
+  <div class="small mute" style="text-align:center">App version 8 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
 const views = { budget: budgetView, tx: txView, reports: reportsView, settings: settingsView };
@@ -420,6 +450,10 @@ const actions = {
   'add-transfer'() { transferForm(); },
   'add-account'() { const name = prompt('New account name'); if (!name || !name.trim()) return; const n = name.trim().slice(0, 60); if (S.accounts.some(a => a.toLowerCase() === n.toLowerCase())) return alert('That account already exists.'); S.accounts.push(n); save(); render(); },
   'rename-account'(el) { const i = +el.dataset.index, old = S.accounts[i]; if (!old) return; const name = prompt('Rename account', old); if (!name || !name.trim()) return; const n = name.trim().slice(0, 60); if (S.accounts.some((a, j) => j !== i && a.toLowerCase() === n.toLowerCase())) return alert('That account name already exists.'); S.accounts[i] = n; S.tx.forEach(t => { if (t.acct === old) t.acct = n; }); for (const k in S.accountAliases) if (S.accountAliases[k] === old) S.accountAliases[k] = n; save(); render(); },
+  'sync-now'() { checkCloud(); },
+  'sync-signout'() { if (cloudClient) cloudClient.auth.signOut(); },
+  'use-cloud-copy'() { if (cloudConflict) applyCloudRow(cloudConflict); else if (pendingInitialCloud) applyCloudRow(pendingInitialCloud); },
+  'replace-cloud-copy'() { const row = cloudConflict || pendingInitialCloud; if (!row) return; cloudVersion = Number(row.revision); cloudConflict = pendingInitialCloud = null; cloudDirty = true; cloudMessage = 'Saving this device to the cloud…'; uploadCloud(); render(); },
   'edit-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id); if (t && t.link && S.tx.some(x => x.id === t.link)) transferForm(t.id); else txForm(el.dataset.id); },
   'del-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id), linked = t && t.link; if (confirm(linked ? 'Delete both sides of this linked transfer?' : 'Delete this transaction?')) { S.tx = S.tx.filter(x => x.id !== el.dataset.id && (!linked || x.id !== linked)); save(); closeModal(); render(); } },
   'cat-tx'(el) { ui.fcat = el.dataset.id; ui.q = ''; ui.tab = 'tx'; render(); },
@@ -685,6 +719,98 @@ function demoData() {
   }
 }
 
+/* ============ Private cloud sync ============ */
+function syncPanelRefresh() { if (ui.tab === 'settings') render(); }
+function queueCloudSave() {
+  if (!cloudUser || !cloudClient || pendingInitialCloud || cloudConflict) return;
+  cloudDirty = true; cloudChanges++;
+  clearTimeout(cloudTimer); cloudTimer = setTimeout(uploadCloud, 800);
+}
+async function getCloudRow() {
+  const { data, error } = await cloudClient.from(CLOUD_TABLE).select('revision,payload,updated_at').eq('user_id', cloudUser.id).maybeSingle();
+  if (error) throw error; return data;
+}
+function validCloudPayload(p) { return p && p.v === 1 && Array.isArray(p.tx) && Array.isArray(p.cats) && Array.isArray(p.groups); }
+function applyCloudRow(row) {
+  if (!row || !validCloudPayload(row.payload)) { cloudMessage = 'Cloud data could not be read. Local data has been kept.'; return syncPanelRefresh(); }
+  S = ensureAccounts(seedMissing(row.payload));
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  cloudVersion = Number(row.revision); cloudDirty = false; cloudConflict = pendingInitialCloud = null;
+  cloudMessage = `Synced · ${new Date(row.updated_at).toLocaleString()}`; render();
+}
+async function uploadCloud() {
+  if (!cloudUser || !cloudClient || cloudBusy || pendingInitialCloud || cloudConflict) return;
+  cloudBusy = true; clearTimeout(cloudTimer);
+  const version = cloudVersion, changes = cloudChanges, payload = JSON.parse(JSON.stringify(S));
+  try {
+    let q;
+    if (version == null) q = await cloudClient.from(CLOUD_TABLE).insert({ user_id: cloudUser.id, revision: 1, payload }).select('revision,updated_at').maybeSingle();
+    else q = await cloudClient.from(CLOUD_TABLE).update({ revision: version + 1, payload, updated_at: new Date().toISOString() }).eq('user_id', cloudUser.id).eq('revision', version).select('revision,updated_at').maybeSingle();
+    if (q.error) throw q.error;
+    if (!q.data) {
+      const latest = await getCloudRow();
+      if (latest) { cloudConflict = latest; cloudMessage = 'Another device changed the budget. Choose which copy to keep.'; }
+      else { cloudMessage = 'Could not find the cloud copy. Check the sync table setup.'; }
+    } else {
+      cloudVersion = Number(q.data.revision); cloudDirty = changes !== cloudChanges;
+      cloudMessage = cloudDirty ? 'Saving latest changes…' : `Synced · ${new Date(q.data.updated_at).toLocaleTimeString()}`;
+      if (cloudDirty) cloudTimer = setTimeout(uploadCloud, 800);
+    }
+  } catch (e) {
+    if (e.code === '23505' || e.code === 'PGRST116') {
+      try { const latest = await getCloudRow(); if (latest) { cloudConflict = latest; cloudMessage = 'Another device created a cloud copy. Choose which copy to keep.'; } }
+      catch (readError) { cloudMessage = 'Sync error. Check the database policy.'; }
+    } else cloudMessage = 'Sync failed. Your device copy is saved; reconnect to try again.';
+  } finally { cloudBusy = false; syncPanelRefresh(); }
+}
+async function checkCloud() {
+  if (!cloudUser || !cloudClient || pendingInitialCloud || cloudConflict) return;
+  if (cloudDirty) return uploadCloud();
+  try {
+    const row = await getCloudRow();
+    if (!row) { cloudVersion = null; if (cloudDirty) uploadCloud(); else cloudMessage = 'Cloud copy is missing. Your device data is safe.'; return syncPanelRefresh(); }
+    if (cloudVersion == null) {
+      if (localHasData()) { pendingInitialCloud = row; cloudMessage = 'Choose which existing copy to keep.'; return syncPanelRefresh(); }
+      return applyCloudRow(row);
+    }
+    if (Number(row.revision) !== cloudVersion) {
+      if (cloudDirty) { cloudConflict = row; cloudMessage = 'Both devices have changes. Choose which copy to keep.'; return syncPanelRefresh(); }
+      return applyCloudRow(row);
+    }
+    cloudMessage = `Up to date · ${new Date(row.updated_at).toLocaleTimeString()}`; syncPanelRefresh();
+  } catch (e) { cloudMessage = 'Could not check the cloud. Your device copy is safe.'; syncPanelRefresh(); }
+}
+function localHasData() {
+  const expectedCats = GROUP_DEFS.reduce((n, g) => n + g[4].length, 0);
+  return S.tx.length > 0 || S.cats.some(c => c.budget > 0) || S.settings.startDay !== 1 ||
+    S.groups.length !== GROUP_DEFS.length || S.cats.length !== expectedCats || Object.keys(S.rules || {}).length > 0 ||
+    JSON.stringify(S.accounts) !== JSON.stringify(DEFAULT_ACCOUNTS);
+}
+async function startCloudSession(session) {
+  if (!session) {
+    handledCloudUser = ''; cloudUser = null; cloudVersion = null; cloudConflict = pendingInitialCloud = null; cloudDirty = false; cloudMessage = 'Signed out';
+    return syncPanelRefresh();
+  }
+  if (handledCloudUser === session.user.id) return;
+  handledCloudUser = session.user.id; cloudUser = session.user; cloudMessage = 'Checking cloud data…'; syncPanelRefresh();
+  try {
+    const row = await getCloudRow();
+    if (!row) {
+      cloudVersion = null; cloudDirty = true; cloudMessage = 'Saving this device as your first cloud copy…'; await uploadCloud();
+    } else if (!localHasData()) applyCloudRow(row);
+    else { pendingInitialCloud = row; cloudMessage = 'Choose which existing copy to keep.'; syncPanelRefresh(); }
+  } catch (e) { cloudMessage = 'Could not connect. Check the database setup and sign-in.'; syncPanelRefresh(); }
+  if (!window.budgetSyncPoll) window.budgetSyncPoll = setInterval(checkCloud, 15000);
+}
+function initCloud() {
+  if (!CLOUD_CONFIG.url || !CLOUD_CONFIG.anonKey) { cloudMessage = 'Cloud sync setup is not complete.'; return; }
+  if (!window.supabase || !window.supabase.createClient) { cloudMessage = 'Sync service is unavailable. Check your connection.'; return; }
+  cloudClient = window.supabase.createClient(CLOUD_CONFIG.url, CLOUD_CONFIG.anonKey);
+  cloudClient.auth.onAuthStateChange((_event, session) => { setTimeout(() => startCloudSession(session), 0); });
+  cloudClient.auth.getSession().then(({ data, error }) => { if (error) { cloudMessage = 'Could not restore sync sign-in.'; return syncPanelRefresh(); } startCloudSession(data.session); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkCloud(); });
+}
+
 /* ============ Events ============ */
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-action]'); if (el) { const f = actions[el.dataset.action]; if (f) { e.preventDefault(); f(el); } return; }
@@ -694,9 +820,27 @@ document.addEventListener('input', e => {
   if (e.target.id === 'q') { ui.q = e.target.value; const p = period(ui.off), q = ui.q.trim().toLowerCase(); let l = S.tx.filter(t => t.date >= p.s && t.date <= p.e); if (ui.fcat) l = l.filter(t => t.cat === ui.fcat); if (q) l = l.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q)); l.sort((a, b) => b.date.localeCompare(a.date)); $('#txlist').innerHTML = txList(l); }
 });
 document.addEventListener('change', e => { if (e.target.id === 'startDay') { S.settings.startDay = +e.target.value; ui.off = 0; save(); render(); } });
-document.addEventListener('submit', e => {
+document.addEventListener('submit', async e => {
   const f = e.target.closest('form[data-form]'); if (!f) return; e.preventDefault();
   const d = Object.fromEntries(new FormData(f)), id = f.dataset.id;
+  if (f.dataset.form === 'sync-config') {
+    let url; try { url = new URL(d.url); } catch (e) { return alert('Enter a valid Supabase project URL.'); }
+    if (url.protocol !== 'https:' || !d.anonKey.trim()) return alert('Use the HTTPS project URL and its publishable key.');
+    try { localStorage.setItem('budget.sync.config', JSON.stringify({ url: url.origin, anonKey: d.anonKey.trim() })); }
+    catch (e) { return alert('Could not save the sync settings in this browser.'); }
+    location.reload(); return;
+  }
+  if (f.dataset.form === 'sync-auth') {
+    const action = e.submitter && e.submitter.value;
+    cloudMessage = 'Connecting…'; syncPanelRefresh();
+    const result = action === 'signup'
+      ? await cloudClient.auth.signUp({ email: d.email, password: d.password, options: { emailRedirectTo: location.origin + location.pathname } })
+      : await cloudClient.auth.signInWithPassword({ email: d.email, password: d.password });
+    if (result.error) cloudMessage = result.error.message;
+    else if (action === 'signup' && !result.data.session) cloudMessage = 'Check your email to confirm the account, then sign in here.';
+    else cloudMessage = 'Signed in. Checking your cloud copy…';
+    syncPanelRefresh(); return;
+  }
   if (f.dataset.form === 'import-map') {
     if (!pendingImports.length) return alert('Choose the statement files again.');
     const entries = pendingImports.map((entry, i) => ({ ...entry, account: d[`account_${i}`] }));
@@ -741,4 +885,5 @@ document.addEventListener('submit', e => {
 });
 
 render();
+initCloud();
 })();
