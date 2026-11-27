@@ -72,6 +72,7 @@ tr.total td{font-weight:700;font-size:17px;border-bottom:0}
 /* chart */
 svg text{fill:var(--mute);font-size:11px}
 /* nav / fab */
+.brand{display:none}
 .nav{position:fixed;left:0;right:0;bottom:0;height:calc(var(--nav-h) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);display:flex;justify-content:center;background:var(--card);border-top:1px solid var(--line);z-index:5}
 .nav button{flex:1;max-width:160px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--mute);font-size:12px}
 .nav button.on{color:var(--ink);font-weight:700}
