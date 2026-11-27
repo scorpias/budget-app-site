@@ -196,7 +196,7 @@ function budgetView() {
   let html = `<div class="row between"><h1>Budget</h1></div>${periodPicker(p)}`;
   if (!hasData) html += `<div class="card empty"><b style="color:var(--ink)">Welcome</b><br>Add your first transaction with the + button, set budgets on the categories below, or try it with sample data.<br><button class="btn sm" style="margin-top:12px" data-action="demo">Load sample data</button></div>`;
 
-  html += `<div class="card"><div class="row">
+  html += `<div class="card budget-hero"><div class="row">
     <div class="ring">${ring(pct, 'var(--green)', 84, 12, t.spent > bSpend && bSpend > 0)}<div class="c">${bSpend > 0 ? Math.round(pct * 100) + '%' : '-'}</div></div>
     <div class="grow"><div class="pills">${pace_pill ? `<span class="pill ${pace_pill[1] === 'green' ? '' : pace_pill[1]}">${pace_pill[0]}</span>` : ''}<span class="pill ${status[1] === 'green' ? '' : status[1]}">${status[0]}</span></div>
     <div class="big" style="margin:8px 0 6px;font-size:22px">${head}</div>
