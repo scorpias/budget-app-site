@@ -8,6 +8,7 @@
  * rules:   {normalisedNote: catId}  learned from your categorising, used on CSV import
  */
 const KEY = 'budget.v1';
+const DEFAULT_ACCOUNTS = ['Cheque Account', 'Discovery CC', 'Nedbank R110', 'Nedbank R100', 'Nedbank R66', 'Nedbank R45'];
 const GROUP_DEFS = [
   ['income', 'Income', 'income', '#10b981', ['Salaries & Wages', 'Interest', 'Friends & Family', 'Cash', 'Other income']],
   ['day', 'Day-to-day', 'expense', '#94a3b8', ['Groceries', 'Eating out & takeaways', 'Fuel', 'Transport & e-hailing', 'Clothing', 'Personal care', 'Health & pharmacy', 'Entertainment', 'Gifts & donations', 'Household & maintenance', 'Cash withdrawals', 'Pets', 'Shopping', 'Vehicle running costs']],
@@ -41,8 +42,18 @@ function seedMissing(st) {
   }
   return st;
 }
+function ensureAccounts(st) {
+  if (!Array.isArray(st.accounts)) st.accounts = [...DEFAULT_ACCOUNTS];
+  if (!st.accountAliases || typeof st.accountAliases !== 'object') st.accountAliases = {};
+  st.accountAliases['6941'] = st.accountAliases['6941'] || 'Cheque Account';
+  for (const tx of st.tx || []) {
+    const m = String(tx.acct || '').match(/(\d{4})$/), name = m && st.accountAliases[m[1]];
+    if (name) tx.acct = name;
+  }
+  return st;
+}
 function defaults() {
-  return seedMissing({ v: 1, settings: { startDay: 1 }, groups: [], cats: [], tx: [], rules: {}, seeded: [] });
+  return ensureAccounts(seedMissing({ v: 1, settings: { startDay: 1 }, groups: [], cats: [], tx: [], rules: {}, seeded: [] }));
 }
 let S = load();
 function load() {
@@ -50,7 +61,7 @@ function load() {
     const r = JSON.parse(localStorage.getItem(KEY));
     if (r && r.v === 1) {
       if (!r.seeded) r.seeded = GROUP_DEFS.flatMap(g => g[4]).map(slug).filter(id => !ADDED.includes(id));
-      return seedMissing(r);
+      return ensureAccounts(seedMissing(r));
     }
   } catch (e) {}
   return defaults();
@@ -308,6 +319,8 @@ function settingsView() {
   return `<h1>Settings</h1>
   <div class="card"><b>Budget period</b><div class="small mute">Your budget month starts on this day. Use your pay day (e.g. 25th) for pay-cycle budgeting.</div>
     <label for="startDay">Period starts on the</label><select id="startDay">${startOpts}</select></div>
+  <div class="card"><b>Accounts</b><div class="small mute" style="margin-bottom:6px">These names are used when importing statements and recording transfers. Tap a name to rename it.</div>${S.accounts.map((a, i) => `<button class="list-btn" data-action="rename-account" data-index="${i}"><span>${esc(a)}</span><span class="mute small">Rename</span></button>`).join('')}
+    <button class="btn ghost" data-action="add-account">Add account</button></div>
   <div class="card"><b>Categories</b><div class="small mute" style="margin-bottom:6px">Tap a group to rename it, add or remove categories.</div>${groups}
     <button class="btn ghost" data-action="add-group">Add group</button></div>
   <div class="card"><b>Data</b><div class="small mute">Everything is stored only in this browser. Export a backup regularly: this data is personal information, so keep backups somewhere secure.</div>
@@ -315,7 +328,7 @@ function settingsView() {
     <div class="btns"><button class="btn ghost" data-action="export-csv">Export CSV</button><button class="btn ghost" data-action="import-csv">Import bank CSV</button></div>
     <button class="btn ghost" data-action="demo">Load sample data</button>
     <button class="btn danger" data-action="wipe">Delete all data</button></div>
-  <div class="small mute" style="text-align:center">App version 6 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
+  <div class="small mute" style="text-align:center">App version 7 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
 const views = { budget: budgetView, tx: txView, reports: reportsView, settings: settingsView };
@@ -377,20 +390,19 @@ function transferForm(id) {
   const peer = t && t.link ? S.tx.find(x => x.id === t.link) : null;
   const outgoing = t && peer ? (dirOf(t) === 'out' ? t : peer) : null;
   const incoming = t && peer ? (dirOf(t) === 'in' ? t : peer) : null;
-  const accounts = [...new Set(S.tx.map(x => x.acct).filter(Boolean))].sort();
+  const accounts = [...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort();
   const date = t ? t.date : iso(today());
   const from = outgoing ? outgoing.acct : accounts[0] || '';
   const to = incoming ? incoming.acct : accounts.find(a => a !== from) || '';
-  const opts = accounts.map(a => `<option value="${esc(a)}"></option>`).join('');
+  const opts = selected => accounts.map(a => `<option value="${esc(a)}" ${a === selected ? 'selected' : ''}>${esc(a)}</option>`).join('');
   openModal(`<h3>${t ? 'Edit' : 'Add'} account transfer</h3>
     <form data-form="transfer" data-id="${t ? esc(t.id) : ''}">
-      <label for="x-from">From account</label><input id="x-from" name="from" list="x-accounts" required maxlength="80" placeholder="e.g. Cheque account" value="${esc(from)}">
-      <label for="x-to">To account</label><input id="x-to" name="to" list="x-accounts" required maxlength="80" placeholder="e.g. Credit card" value="${esc(to)}">
-      <datalist id="x-accounts">${opts}</datalist>
+      <label for="x-from">From account</label><select id="x-from" name="from" required>${opts(from)}</select>
+      <label for="x-to">To account</label><select id="x-to" name="to" required>${opts(to)}</select>
       <label for="x-amt">Amount (R)</label><input id="x-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
       <label for="x-date">Date</label><input id="x-date" name="date" type="date" required value="${date}">
       <label for="x-note">Note (optional)</label><input id="x-note" name="note" maxlength="80" placeholder="e.g. Move money to savings" value="">
-      <div class="small mute" style="margin-top:8px">${accounts.length ? 'Choose an imported account or type a new account name.' : 'Enter the names of the two accounts. You can edit them later.'} Both sides will be linked automatically.</div>
+      <div class="small mute" style="margin-top:8px">Choose the source and destination accounts. Add or rename accounts in Settings. Both sides are linked automatically.</div>
       <button class="btn" type="submit">${t ? 'Save transfer' : 'Record transfer'}</button>
       ${t ? `<button class="btn danger" type="button" data-action="del-tx" data-id="${esc(t.id)}">Delete transfer pair</button>` : ''}
       <button class="btn ghost" type="button" data-action="close">Cancel</button>
@@ -406,6 +418,8 @@ const actions = {
   'add-tx'() { addMenu(); },
   'add-normal-tx'() { txForm(); },
   'add-transfer'() { transferForm(); },
+  'add-account'() { const name = prompt('New account name'); if (!name || !name.trim()) return; const n = name.trim().slice(0, 60); if (S.accounts.some(a => a.toLowerCase() === n.toLowerCase())) return alert('That account already exists.'); S.accounts.push(n); save(); render(); },
+  'rename-account'(el) { const i = +el.dataset.index, old = S.accounts[i]; if (!old) return; const name = prompt('Rename account', old); if (!name || !name.trim()) return; const n = name.trim().slice(0, 60); if (S.accounts.some((a, j) => j !== i && a.toLowerCase() === n.toLowerCase())) return alert('That account name already exists.'); S.accounts[i] = n; S.tx.forEach(t => { if (t.acct === old) t.acct = n; }); for (const k in S.accountAliases) if (S.accountAliases[k] === old) S.accountAliases[k] = n; save(); render(); },
   'edit-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id); if (t && t.link && S.tx.some(x => x.id === t.link)) transferForm(t.id); else txForm(el.dataset.id); },
   'del-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id), linked = t && t.link; if (confirm(linked ? 'Delete both sides of this linked transfer?' : 'Delete this transaction?')) { S.tx = S.tx.filter(x => x.id !== el.dataset.id && (!linked || x.id !== linked)); save(); closeModal(); render(); } },
   'cat-tx'(el) { ui.fcat = el.dataset.id; ui.q = ''; ui.tab = 'tx'; render(); },
@@ -455,7 +469,7 @@ const actions = {
     const rows = [['Date', 'Type', 'Group', 'Category', 'Description', 'Amount']].concat(S.tx.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => { const c = cat(t.cat), g = c && grp(c.groupId); return [t.date, g ? g.type : '', g ? g.name : '', c ? c.name : '', t.note || '', t.amount.toFixed(2)]; }));
     download(`transactions-${iso(today())}.csv`, rows.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
   },
-  'import-json'() { pickFile('.json', txt => { try { const d = JSON.parse(txt); if (d.v !== 1 || !Array.isArray(d.tx) || !Array.isArray(d.cats) || !Array.isArray(d.groups)) throw 0; if (!confirm('Replace ALL current data with this backup?')) return; S = d; S.rules = S.rules || {}; if (!S.seeded) S.seeded = GROUP_DEFS.flatMap(g => g[4]).map(slug).filter(id => !ADDED.includes(id)); seedMissing(S); save(); render(); } catch (e) { alert('That file is not a valid backup.'); } }); },
+  'import-json'() { pickFile('.json', txt => { try { const d = JSON.parse(txt); if (d.v !== 1 || !Array.isArray(d.tx) || !Array.isArray(d.cats) || !Array.isArray(d.groups)) throw 0; if (!confirm('Replace ALL current data with this backup?')) return; S = d; S.rules = S.rules || {}; ensureAccounts(S); if (!S.seeded) S.seeded = GROUP_DEFS.flatMap(g => g[4]).map(slug).filter(id => !ADDED.includes(id)); seedMissing(S); save(); render(); } catch (e) { alert('That file is not a valid backup.'); } }); },
   'import-csv'() { pickFiles('.csv,text/csv', importFiles); },
 };
 
@@ -557,9 +571,9 @@ const SKIP_ROW = /^(carried|brought) forward$|provisional statement|debit rate i
 function parseStatement(text) {
   const rows = parseCsv(text); if (rows.length < 2) return { err: 'No rows found.' };
   // Nedbank exports start with "Account Number" / "Account Description" lines; keep only the last 4 digits.
-  let acct = '';
+  let acct = '', sourceKey = '';
   const numRow = rows.slice(0, 6).find(r => /account number/i.test(r[0])), dscRow = rows.slice(0, 6).find(r => /account description/i.test(r[0]));
-  if (numRow) acct = `${String(dscRow && dscRow[1] || 'Account').trim()} ••${String(numRow[1] || '').replace(/\D/g, '').slice(-4)}`;
+  if (numRow) { sourceKey = String(numRow[1] || '').replace(/\D/g, '').slice(-4); acct = `${String(dscRow && dscRow[1] || 'Account').trim()} ••${sourceKey}`; }
   const items = []; let bad = 0, skipped = 0;
   const push = (date, raw, a) => {
     if (SKIP_ROW.test(raw.trim())) { skipped++; return; }
@@ -570,7 +584,7 @@ function parseStatement(text) {
   const iD = find('date'), iN = find('description', 'narrative', 'details', 'reference', 'memo', 'payee'), iA = find('amount'), iDr = find('debit'), iCr = find('credit');
   if (iD >= 0 && (iA >= 0 || iDr >= 0 || iCr >= 0)) {          // generic CSV with a header row
     for (const r of rows.slice(1)) push(parseDate(r[iD]), iN >= 0 ? r[iN] || '' : '', iA >= 0 ? parseAmt(r[iA]) : (parseAmt(r[iCr]) || 0) - (parseAmt(r[iDr]) || 0));
-    return { acct, items, bad, skipped, kind: 'csv' };
+    return { acct, sourceKey, items, bad, skipped, kind: 'csv' };
   }
   let kind = '';
   for (const r of rows) {                                        // Nedbank: no header row
@@ -579,7 +593,7 @@ function parseStatement(text) {
     else { kind = 'cheque'; push(d0, r[1] || '', parseAmt(r[2])); }                                                                                   // date, description, amount, balance
   }
   if (!kind) return { err: 'Could not find Date and Amount columns. Expected headers like Date, Description, Amount, or a Nedbank statement export.' };
-  return { acct, items, bad, skipped, kind };
+  return { acct, sourceKey, items, bad, skipped, kind };
 }
 
 /* Link the two sides of a transfer between your own accounts (e.g. cheque debit "A P O PAYMENT" <-> card credit
@@ -602,25 +616,49 @@ function pairTransfers() {
   return n;
 }
 
+let pendingImports = [];
 function importFiles(files) {
+  const ready = [], errors = [];
+  for (const file of files) {
+    const st = parseStatement(file.text);
+    if (st.err) { errors.push(`${file.name}: ${st.err}`); continue; }
+    ready.push({ name: file.name, st });
+  }
+  if (!ready.length) return alert(`No statements could be read.\n${errors.join('\n')}`);
+  pendingImports = ready;
+  const opts = selected => `<option value="" ${selected ? '' : 'selected'} disabled>Choose account</option>` + S.accounts.map(a => `<option value="${esc(a)}" ${a === selected ? 'selected' : ''}>${esc(a)}</option>`).join('');
+  const rows = ready.map((entry, i) => {
+    const known = entry.st.sourceKey && S.accountAliases[entry.st.sourceKey];
+    const filename = entry.name.replace(/\d{5,}/g, n => `••${n.slice(-4)}`);
+    const detected = entry.st.sourceKey ? `Statement ending ••${entry.st.sourceKey}` : 'Account not shown in statement';
+    return `<div class="card" style="margin:10px 0"><b>${esc(filename)}</b><div class="small mute">${detected}</div><label for="import-account-${i}">Which account is this for?</label><select id="import-account-${i}" name="account_${i}" required>${opts(known)}</select></div>`;
+  }).join('');
+  openModal(`<h3>Choose an account for each statement</h3><form data-form="import-map">${rows}
+    ${errors.length ? `<div class="small mute">Skipped unreadable file(s): ${esc(errors.map(x => x.replace(/\d{5,}/g, n => `••${n.slice(-4)}`)).join('; '))}</div>` : ''}
+    <button class="btn" type="submit">Continue import</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
+}
+function importMapped(entries) {
+  for (const entry of entries) {
+    if (entry.st.sourceKey) {
+      S.accountAliases[entry.st.sourceKey] = entry.account;
+      for (const t of S.tx) { const m = String(t.acct || '').match(/(\d{4})$/); if (m && m[1] === entry.st.sourceKey) t.acct = entry.account; }
+    }
+  }
   const key = (acct, date, amount, dir, note) => `${acct}|${date}|${amount}|${dir}|${String(note).toLowerCase()}`;
   const have = new Map(); for (const t of S.tx) { const k = key(t.acct || '', t.date, t.amount, dirOf(t), t.note || ''); have.set(k, (have.get(k) || 0) + 1); }
   const fresh = [], lines = []; let dup = 0, skipped = 0;
-  for (const { name, text } of files) {
-    const st = parseStatement(text);
-    if (st.err) { lines.push(`${name}: ${st.err}`); continue; }
+  for (const { name, st, account } of entries) {
     let n = 0; skipped += st.skipped + st.bad;
     for (const it of st.items) {
-      const note = cleanNote(it.raw), k = key(st.acct, it.date, it.amount, it.dir, note), c = have.get(k) || 0;
-      // Count-aware: identical rows inside one file are all kept; rows already imported are skipped.
+      const note = cleanNote(it.raw), k = key(account, it.date, it.amount, it.dir, note), c = have.get(k) || 0;
       if (c > 0) { have.set(k, c - 1); dup++; continue; }
-      fresh.push({ id: uid(), date: it.date, amount: it.amount, dir: it.dir, acct: st.acct, cat: suggestCat(it.raw, it.dir === 'in'), note }); n++;
+      fresh.push({ id: uid(), date: it.date, amount: it.amount, dir: it.dir, acct: account, ...(st.sourceKey ? { sourceKey: st.sourceKey } : {}), cat: suggestCat(it.raw, it.dir === 'in'), note }); n++;
     }
-    lines.push(`${st.acct || name}: ${n} new`);
+    lines.push(`${account} (${name.replace(/\d{5,}/g, n => `••${n.slice(-4)}`)}): ${n} new`);
   }
   if (!fresh.length) return alert(`Nothing to import.\n${lines.join('\n')}\n${dup} already imported.`);
   const review = fresh.filter(t => t.cat === 'c_uncategorised' || t.cat === 'c_other_income').length;
-  if (!confirm(`Import ${fresh.length} transactions?\n\n${lines.join('\n')}\n\n${fresh.length - review} auto-categorised, ${review} for you to review (Uncategorised / Other income).\n${dup} duplicates and ${skipped} non-transaction rows skipped.\nTransfers between your own accounts are linked automatically.\nCard and account numbers are removed from descriptions.`)) return;
+  if (!confirm(`Import ${fresh.length} transactions?\n\n${lines.join('\n')}\n\n${fresh.length - review} auto-categorised, ${review} for you to review (Uncategorised / Other income).\n${dup} duplicates and ${skipped} non-transaction rows skipped.\nTransfers between your own accounts are linked automatically.`)) return;
   S.tx.push(...fresh);
   const linked = pairTransfers();
   save(); ui.tab = 'budget'; ui.off = 0; ui.fcat = null; render();
@@ -659,6 +697,12 @@ document.addEventListener('change', e => { if (e.target.id === 'startDay') { S.s
 document.addEventListener('submit', e => {
   const f = e.target.closest('form[data-form]'); if (!f) return; e.preventDefault();
   const d = Object.fromEntries(new FormData(f)), id = f.dataset.id;
+  if (f.dataset.form === 'import-map') {
+    if (!pendingImports.length) return alert('Choose the statement files again.');
+    const entries = pendingImports.map((entry, i) => ({ ...entry, account: d[`account_${i}`] }));
+    if (entries.some(x => !x.account)) return alert('Choose an account for every statement.');
+    pendingImports = []; closeModal(); importMapped(entries); return;
+  }
   if (f.dataset.form === 'transfer') {
     const amount = r2(parseFloat(d.amount)), from = cleanAccount(d.from), to = cleanAccount(d.to);
     if (!(amount > 0) || !d.date || !from || !to) return;
