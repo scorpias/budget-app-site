@@ -315,7 +315,7 @@ function settingsView() {
     <div class="btns"><button class="btn ghost" data-action="export-csv">Export CSV</button><button class="btn ghost" data-action="import-csv">Import bank CSV</button></div>
     <button class="btn ghost" data-action="demo">Load sample data</button>
     <button class="btn danger" data-action="wipe">Delete all data</button></div>
-  <div class="small mute" style="text-align:center">App version 5 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
+  <div class="small mute" style="text-align:center">App version 6 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
 const views = { budget: budgetView, tx: txView, reports: reportsView, settings: settingsView };
@@ -365,15 +365,49 @@ function styleSeg() {
   apply(); modal.querySelectorAll('input[name=type]').forEach(r => r.addEventListener('change', () => { apply(); $('#f-cat').innerHTML = catOptions(r.value, null); }));
 }
 
+function addMenu() {
+  openModal(`<h3>Add to your budget</h3>
+    <button class="btn" data-action="add-normal-tx">Income or expense</button>
+    <button class="btn ghost" data-action="add-transfer">Transfer between accounts</button>
+    <div class="small mute" style="margin-top:10px">Transfers are recorded on both accounts and excluded from income and spending.</div>
+    <button class="btn ghost" data-action="close">Cancel</button>`);
+}
+function transferForm(id) {
+  const t = id ? S.tx.find(x => x.id === id) : null;
+  const peer = t && t.link ? S.tx.find(x => x.id === t.link) : null;
+  const outgoing = t && peer ? (dirOf(t) === 'out' ? t : peer) : null;
+  const incoming = t && peer ? (dirOf(t) === 'in' ? t : peer) : null;
+  const accounts = [...new Set(S.tx.map(x => x.acct).filter(Boolean))].sort();
+  const date = t ? t.date : iso(today());
+  const from = outgoing ? outgoing.acct : accounts[0] || '';
+  const to = incoming ? incoming.acct : accounts.find(a => a !== from) || '';
+  const opts = accounts.map(a => `<option value="${esc(a)}"></option>`).join('');
+  openModal(`<h3>${t ? 'Edit' : 'Add'} account transfer</h3>
+    <form data-form="transfer" data-id="${t ? esc(t.id) : ''}">
+      <label for="x-from">From account</label><input id="x-from" name="from" list="x-accounts" required maxlength="80" placeholder="e.g. Cheque account" value="${esc(from)}">
+      <label for="x-to">To account</label><input id="x-to" name="to" list="x-accounts" required maxlength="80" placeholder="e.g. Credit card" value="${esc(to)}">
+      <datalist id="x-accounts">${opts}</datalist>
+      <label for="x-amt">Amount (R)</label><input id="x-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
+      <label for="x-date">Date</label><input id="x-date" name="date" type="date" required value="${date}">
+      <label for="x-note">Note (optional)</label><input id="x-note" name="note" maxlength="80" placeholder="e.g. Move money to savings" value="">
+      <div class="small mute" style="margin-top:8px">${accounts.length ? 'Choose an imported account or type a new account name.' : 'Enter the names of the two accounts. You can edit them later.'} Both sides will be linked automatically.</div>
+      <button class="btn" type="submit">${t ? 'Save transfer' : 'Record transfer'}</button>
+      ${t ? `<button class="btn danger" type="button" data-action="del-tx" data-id="${esc(t.id)}">Delete transfer pair</button>` : ''}
+      <button class="btn ghost" type="button" data-action="close">Cancel</button>
+    </form>`);
+}
+
 /* ============ Actions ============ */
 const actions = {
   prev() { ui.off--; render(); }, next() { ui.off++; render(); }, now() { ui.off = 0; render(); },
   close: closeModal,
   range(el) { ui.range = +el.dataset.n; render(); },
   toggle(el) { const id = el.dataset.id; ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); el.closest('.group').classList.toggle('open'); },
-  'add-tx'() { txForm(); },
-  'edit-tx'(el) { txForm(el.dataset.id); },
-  'del-tx'(el) { if (confirm('Delete this transaction?')) { S.tx = S.tx.filter(t => t.id !== el.dataset.id); save(); closeModal(); render(); } },
+  'add-tx'() { addMenu(); },
+  'add-normal-tx'() { txForm(); },
+  'add-transfer'() { transferForm(); },
+  'edit-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id); if (t && t.link && S.tx.some(x => x.id === t.link)) transferForm(t.id); else txForm(el.dataset.id); },
+  'del-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id), linked = t && t.link; if (confirm(linked ? 'Delete both sides of this linked transfer?' : 'Delete this transaction?')) { S.tx = S.tx.filter(x => x.id !== el.dataset.id && (!linked || x.id !== linked)); save(); closeModal(); render(); } },
   'cat-tx'(el) { ui.fcat = el.dataset.id; ui.q = ''; ui.tab = 'tx'; render(); },
   'clear-fcat'() { ui.fcat = null; render(); },
   'edit-budget'(el) {
@@ -463,6 +497,7 @@ function parseDate(s) {
 const norm = s => String(s || '').toLowerCase().replace(/[0-9]+/g, '').replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
 // Remove card / account / phone numbers so they are never stored in the app.
 const cleanNote = s => String(s || '').replace(/\+?\d[\d*]{5,}/g, ' ').replace(/\s+/g, ' ').replace(/[-+\s]+$/, '').trim().slice(0, 120);
+const cleanAccount = s => String(s || '').trim().replace(/\d{5,}/g, n => `••${n.slice(-4)}`).replace(/\s+/g, ' ').slice(0, 60);
 
 /* Built-in keyword rules (South African banking descriptions). First match wins; your own corrections
  * (learned rules) always take priority. Optional 3rd item limits a rule to money 'in' or 'out'. */
@@ -624,6 +659,21 @@ document.addEventListener('change', e => { if (e.target.id === 'startDay') { S.s
 document.addEventListener('submit', e => {
   const f = e.target.closest('form[data-form]'); if (!f) return; e.preventDefault();
   const d = Object.fromEntries(new FormData(f)), id = f.dataset.id;
+  if (f.dataset.form === 'transfer') {
+    const amount = r2(parseFloat(d.amount)), from = cleanAccount(d.from), to = cleanAccount(d.to);
+    if (!(amount > 0) || !d.date || !from || !to) return;
+    if (from.toLowerCase() === to.toLowerCase()) return alert('Choose two different accounts.');
+    const note = String(d.note || '').trim().slice(0, 80), oid = uid(), iid = uid();
+    const outgoing = { id: oid, date: d.date, amount, cat: 'c_transfers_out', dir: 'out', acct: from, note: `Transfer to ${to}${note ? ' · ' + note : ''}`, link: iid };
+    const incoming = { id: iid, date: d.date, amount, cat: 'c_transfers_in', dir: 'in', acct: to, note: `Transfer from ${from}${note ? ' · ' + note : ''}`, link: oid };
+    if (id) {
+      const old = S.tx.find(x => x.id === id), linked = old && old.link;
+      if (!old || !linked || !S.tx.some(x => x.id === linked)) return alert('This transfer pair is incomplete. Please restore a backup or record it again.');
+      S.tx = S.tx.filter(x => x.id !== old.id && x.id !== linked);
+    }
+    S.tx.push(outgoing, incoming); save(); closeModal(); ui.tab = 'tx'; ui.off = 0; ui.fcat = null; render();
+    toast(id ? 'Transfer pair updated' : 'Transfer recorded on both accounts'); return;
+  }
   if (f.dataset.form === 'tx') {
     const amount = r2(parseFloat(d.amount)); if (!(amount > 0) || !d.date || !d.cat) return;
     const note = (d.note || '').trim();
