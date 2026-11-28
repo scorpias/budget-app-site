@@ -342,9 +342,10 @@ function accountsView() {
   const received = r2(list.filter(t => dirOf(t) === 'in').reduce((n, t) => n + t.amount, 0));
   const spent = r2(list.filter(t => dirOf(t) !== 'in').reduce((n, t) => n + t.amount, 0));
   const balance = accountBalance(account), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -balance), over = cfg.isDebt && limit > 0 && debt > limit;
+  const accountAvailable = cfg.isDebt ? Math.max(0, limit - debt) : balance;
   const balanceCard = cfg.isDebt
-    ? `<div class="card account-balance-card"><div><div class="small mute">Current balance</div><div class="big num ${over ? 'neg' : ''}">${money(balance)}</div></div><div><div class="small mute">Allowed debt</div><div class="big num">${limit ? money(limit) : 'Not set'}</div>${over ? `<div class="small neg">${money(debt - limit)} over limit</div>` : ''}</div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Adjust balance</button></div>`
-    : `<div class="card account-balance-card"><div><div class="small mute">Current cash balance</div><div class="big num ${balance < 0 ? 'neg' : ''}">${money(balance)}</div></div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Set or adjust balance</button></div>`;
+    ? `<div class="card account-balance-card"><div><div class="small mute">Available Balance</div><div class="big num pos">${money(accountAvailable)}</div></div><div><div class="small mute">Current balance</div><div class="big num ${over ? 'neg' : ''}">${money(balance)}</div></div><div><div class="small mute">Allowed debt</div><div class="big num">${limit ? money(limit) : 'Not set'}</div>${over ? `<div class="small neg">${money(debt - limit)} over limit</div>` : ''}</div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Adjust balance</button></div>`
+    : `<div class="card account-balance-card"><div><div class="small mute">Available Balance</div><div class="big num ${accountAvailable < 0 ? 'neg' : 'pos'}">${money(accountAvailable)}</div></div><div><div class="small mute">Current cash balance</div><div class="big num ${balance < 0 ? 'neg' : ''}">${money(balance)}</div></div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Set or adjust balance</button></div>`;
   return `${pageBack()}<h1>Accounts</h1>
     <label for="account-select">Selected account</label><select id="account-select">${names.map(a => `<option value="${esc(a)}" ${a === account ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
     ${periodPicker(p)}${balanceCard}
@@ -443,7 +444,7 @@ function settingsView() {
     <button class="btn danger" data-action="clear-transactions">Clear transactions and totals</button>
     <div class="small mute">Keeps budgets, accounts, opening balances and debt limits. Export a backup first if you may need these transactions.</div>
     <button class="btn danger" data-action="wipe">Delete all data</button></div>
-  <div class="small mute" style="text-align:center">App version 11 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
+  <div class="small mute" style="text-align:center">App version 12 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
 const views = { budget: budgetView, tx: txView, accounts: accountsView, reports: reportsView, settings: settingsView };
