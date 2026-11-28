@@ -98,6 +98,14 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
 .account-setting{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
 .account-setting:last-of-type{border-bottom:0}
 .account-balance-card{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.available-card{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;cursor:pointer}
+.available-card:active,.available-row:active{background:var(--track)}
+.available-rows{margin-top:14px}
+.available-row{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;padding:14px 2px;text-align:left;border-bottom:1px solid var(--line)}
+.available-row:last-child{border-bottom:0}
+.available-row>span:first-child{display:flex;flex-direction:column;gap:3px}
+.available-row .num{white-space:nowrap}
+.available-row.untracked{color:var(--mute)}
 .toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(14px + env(safe-area-inset-top));background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:99px;font-size:14px;z-index:30;box-shadow:0 6px 20px rgba(0,0,0,.25)}
 
 /* Mac and desktop browser layout */
