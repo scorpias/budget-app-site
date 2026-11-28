@@ -219,6 +219,27 @@ function trendSVG(n) {
 }
 
 /* ============ Views ============ */
+function accountAvailable(name) {
+  const cfg = S.accountSettings[name];
+  if (!cfg) return null;
+  const balance = accountBalance(name);
+  return r2(cfg.isDebt ? Math.max(0, (Number(cfg.allowedDebt) || 0) - Math.max(0, -balance)) : balance);
+}
+function totalAvailable() {
+  return r2(Object.keys(S.accountSettings).reduce((sum, name) => sum + (accountAvailable(name) || 0), 0));
+}
+function availableBreakdown() {
+  const names = [...new Set([...(S.accounts || []), ...S.tx.map(t => t.acct).filter(Boolean)])].sort();
+  const rows = names.map(name => {
+    const cfg = S.accountSettings[name], amount = accountAvailable(name);
+    if (!cfg) return `<button class="available-row untracked" data-action="available-account" data-account="${esc(name)}"><span><b>${esc(name)}</b><span class="small mute">Balance or debt limit not configured</span></span><span class="small mute">Set up →</span></button>`;
+    const balance = accountBalance(name), debt = Math.max(0, -balance), limit = Number(cfg.allowedDebt) || 0;
+    const detail = cfg.isDebt ? `Unused credit · balance ${money(balance)} · limit ${limit ? money(limit) : 'not set'}` : 'Cash balance';
+    const over = cfg.isDebt && limit > 0 && debt > limit;
+    return `<button class="available-row" data-action="available-account" data-account="${esc(name)}"><span><b>${esc(name)}</b><span class="small mute">${detail}${over ? ` · ${money(debt - limit)} over limit` : ''}</span></span><b class="num ${amount < 0 ? 'neg' : 'pos'}">${money(amount)}</b></button>`;
+  }).join('');
+  openModal(`<h3>Available by account</h3><div class="small mute">Cash balances plus unused credit. Select an account to see its transactions and balance.</div><div class="available-rows">${rows || '<div class="empty">Add an account and set its balance or credit limit to see it here.</div>'}</div><button class="btn ghost" type="button" data-action="close">Close</button>`);
+}
 function budgetView() {
   const p = period(ui.off), t = totals(p), prev = totals(period(ui.off - 1));
   const bSpend = budgetOf('expense'), bInc = budgetOf('income');
@@ -232,10 +253,7 @@ function budgetView() {
   else { head = "You're on track"; status = ['On track', 'green']; pace_pill = [ui.off === 0 ? 'Under pace' : 'Within budget', 'green']; }
   const delta = prev.spent > 0 ? (t.spent - prev.spent) / prev.spent : null;
   const incLeft = r2(bInc - t.income);
-  const available = r2(Object.entries(S.accountSettings).reduce((sum, [name, cfg]) => {
-    const balance = accountBalance(name);
-    return sum + (cfg.isDebt ? Math.max(0, (Number(cfg.allowedDebt) || 0) - Math.max(0, -balance)) : balance);
-  }, 0));
+  const available = totalAvailable();
 
   let html = `<div class="row between"><h1>Budget</h1></div>${periodPicker(p)}`;
   if (!hasData) html += `<div class="card empty"><b style="color:var(--ink)">Welcome</b><br>Add your first transaction with the + button, set budgets on the categories below, or try it with sample data.<br><button class="btn sm" style="margin-top:12px" data-action="demo">Load sample data</button></div>`;
@@ -251,7 +269,7 @@ function budgetView() {
     <div class="card"><div class="mute small">${ui.off === 0 ? 'of your budget period' : ui.off < 0 ? 'past period' : 'upcoming period'}</div><div class="big" style="margin:6px 0">${ui.off === 0 ? p.left : p.days} Days</div>
     <div class="small mute">${ui.off === 0 ? 'left' : 'in period'}</div></div></div>`;
 
-  html += `<div class="card available-card"><div class="small mute">Available to spend · cash balances + unused credit</div><div class="big num ${available < 0 ? 'neg' : 'pos'}" style="margin-top:6px">${money(available)}</div></div>`;
+  html += `<button type="button" class="card available-card" data-action="available-breakdown" aria-label="Available to spend ${money(available)}. View by account"><span class="small mute">Available to spend · cash balances + unused credit</span><span class="big num ${available < 0 ? 'neg' : 'pos'}" style="margin-top:6px">${money(available)}</span><span class="small mute">View by account →</span></button>`;
 
   html += `<div class="card" style="margin-top:12px"><div class="row between"><b style="font-size:18px">vs last period</b>
     ${delta === null ? '' : `<span class="pill ${delta > 0 ? 'red' : ''}">${delta > 0 ? '↗' : '↘'} ${Math.abs(delta * 100).toFixed(1)}% ${delta > 0 ? 'more' : 'less'}</span>`}</div>
@@ -444,7 +462,7 @@ function settingsView() {
     <button class="btn danger" data-action="clear-transactions">Clear transactions and totals</button>
     <div class="small mute">Keeps budgets, accounts, opening balances and debt limits. Export a backup first if you may need these transactions.</div>
     <button class="btn danger" data-action="wipe">Delete all data</button></div>
-  <div class="small mute" style="text-align:center">App version 12 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
+  <div class="small mute" style="text-align:center">App version 13 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
 const views = { budget: budgetView, tx: txView, accounts: accountsView, reports: reportsView, settings: settingsView };
@@ -530,6 +548,8 @@ function transferForm(id) {
 /* ============ Actions ============ */
 const actions = {
   back() { if (history.state && history.state.budgetApp && Number(history.state.appDepth) > 0) history.back(); else navigateTab('budget'); },
+  'available-breakdown'() { availableBreakdown(); },
+  'available-account'(el) { closeModal(); ui.selectedAccount = el.dataset.account; navigateTab('accounts', { q: '', resetScroll: true }); },
   prev() { ui.off--; render(); }, next() { ui.off++; render(); }, now() { ui.off = 0; render(); },
   close: closeModal,
   range(el) { ui.range = +el.dataset.n; render(); },
