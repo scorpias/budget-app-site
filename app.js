@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 19922)
+Total output lines: 986
+
 (() => {
 'use strict';
 
@@ -49,6 +52,7 @@ function seedMissing(st) {
 function ensureAccounts(st) {
   if (!Array.isArray(st.accounts)) st.accounts = [...DEFAULT_ACCOUNTS];
   if (!st.accountAliases || typeof st.accountAliases !== 'object') st.accountAliases = {};
+  if (!st.accountSettings || typeof st.accountSettings !== 'object') st.accountSettings = {};
   st.accountAliases['6941'] = st.accountAliases['6941'] || 'Cheque Account';
   for (const tx of st.tx || []) {
     const m = String(tx.acct || '').match(/(\d{4})$/), name = m && st.accountAliases[m[1]];
@@ -100,6 +104,11 @@ const grpOfCat = id => { const c = cat(id); return c && grp(c.groupId); };
 const typeOf = id => (grpOfCat(id) || {}).type;
 // Direction of money relative to the account it was recorded in. Imported rows store it; manual rows derive it.
 const dirOf = t => t.dir || (typeOf(t.cat) === 'income' || (cat(t.cat) || {}).dir === 'in' ? 'in' : 'out');
+function accountBalance(name) {
+  const cfg = S.accountSettings[name] || {}, since = cfg.asOf || '0000-00-00';
+  const movement = S.tx.filter(t => t.acct === name && t.date > since).reduce((sum, t) => sum + (dirOf(t) === 'in' ? t.amount : -t.amount), 0);
+  return r2((Number(cfg.openingBalance) || 0) + movement);
+}
 // Money coming back into an expense category (e.g. a Takealot refund) reduces spending instead of counting as income.
 const isRefund = t => dirOf(t) === 'in' && typeOf(t.cat) === 'expense';
 // Other transactions with the same payee: normalised descriptions where one starts with the other
@@ -333,312 +342,7 @@ function reportsView() {
   const histRows = hist.reverse().map(({ pp, tt }) => `<tr><td>${esc(pp.tag)} ${pp.ed.getFullYear()}</td><td class="num">${moneyShort(tt.income)}</td><td class="num">${moneyShort(tt.spent)}</td><td class="num ${tt.income - tt.spent < 0 ? 'neg' : ''}">${moneyShort(tt.income - tt.spent)}</td></tr>`).join('');
 
   return `${pageBack()}<h1>Reports</h1>${periodPicker(p)}
-  <div class="kpis"><div class="kpi"><span class="mute small">Savings rate</span><b>${pc(rate)}</b></div>
-    <div class="kpi"><span class="mute small">Spend / income</span><b class="${exr > 1 ? 'neg' : ''}">${pc(exr)}</b></div>
-    <div class="kpi"><span class="mute small">Debt / income</span><b class="${dti > 0.3 ? 'neg' : ''}">${pc(dti)}</b></div></div>
-  <div class="small mute" style="margin:6px 4px 0">Common rules of thumb: save 10-20% of income; keep debt repayments below about 30%. Guidance only, not financial advice.</div>
-  <h2>Income statement</h2><div class="card"><table>
-    <tr><th>${esc(p.label)}</th><th>Amount</th></tr>
-    ${inc}<tr class="total"><td>Total income</td><td class="num">${money(t.income)}</td></tr>
-    ${exp}<tr class="total"><td>Total expenses</td><td class="num">${money(t.spent)}</td></tr>
-    <tr class="total"><td>Surplus / (deficit)</td><td class="num ${surplus < 0 ? 'neg' : 'pos'}">${money(surplus)}</td></tr>
-    ${sav}<tr class="total"><td>Total saved / invested</td><td class="num">${money(t.saved)}</td></tr>
-    <tr class="total"><td>Unallocated cash</td><td class="num ${unalloc < 0 ? 'neg' : 'pos'}">${money(unalloc)}</td></tr>
-    <tr><td class="mute small" colspan="2" style="padding-top:12px">Memo (excluded above): loans &amp; transfers in ${money(xin)}, transfers out ${money(xout)}</td></tr></table></div>
-  <h2>Budget vs actual</h2><div class="card"><table><tr><th>Group</th><th>Budget</th><th>Actual</th><th>Variance</th></tr>${variance || '<tr><td colspan="4" class="mute">Set budgets to see variances.</td></tr>'}
-    <tr class="total"><td>Total</td><td class="num">${moneyShort(budgetOf('expense'))}</td><td class="num">${moneyShort(t.spent)}</td><td class="num ${budgetOf('expense') - t.spent < 0 ? 'neg' : 'pos'}">${moneyShort(budgetOf('expense') - t.spent)}</td></tr></table></div>
-  <h2>Last 12 periods</h2><div class="card"><table><tr><th>Period</th><th>Income</th><th>Spent</th><th>Net</th></tr>${histRows}</table></div>`;
-}
-
-function syncPanel() {
-  const configured = !!(CLOUD_CONFIG.url && CLOUD_CONFIG.anonKey);
-  let body = '';
-  if (!configured) body = `<div class="small mute">Create a Supabase project, run the setup SQL file, then enter its URL and publishable key here. Repeat this setup on your other device. Your budget data stays in this browser until you sign in.</div>
-    <form data-form="sync-config"><label for="sync-url">Project URL</label><input id="sync-url" name="url" type="url" inputmode="url" autocomplete="url" placeholder="https://your-project.supabase.co" required>
-    <label for="sync-key">Publishable key</label><input id="sync-key" name="anonKey" type="text" autocomplete="off" required>
-    <button class="btn" type="submit">Connect sync service</button></form>
-    <div class="small mute">Use the publishable key only. Never enter a secret or service-role key. Your budget is stored in your Supabase project and protected by its per-user database rules.</div>`;
-  else if (!cloudClient) body = '<div class="small mute">The sync service could not load. Check your internet connection and reload.</div>';
-  else if (!cloudUser) body = `<div class="small mute">Sign in with the same account on your iPhone and Mac.</div>
-    <form data-form="sync-auth"><label for="sync-email">Email</label><input id="sync-email" type="email" name="email" autocomplete="email" required>
-    <label for="sync-password">Password</label><input id="sync-password" type="password" name="password" autocomplete="current-password" minlength="8" required>
-    <button class="btn" type="submit" name="cloud-action" value="signin">Sign in</button>
-    <button class="btn ghost" type="submit" name="cloud-action" value="signup">Create sync account</button></form>`;
-  else {
-    body = `<div class="small mute">Signed in as ${esc(cloudUser.email || 'your account')}.</div><div class="small" style="margin-top:8px">${esc(cloudMessage)}</div>
-      ${pendingInitialCloud ? '<div class="small mute" style="margin-top:10px">This browser and cloud already contain data. Choose which copy to keep.</div><button class="btn" data-action="use-cloud-copy">Use cloud copy on this device</button><button class="btn ghost" data-action="replace-cloud-copy">Replace cloud copy with this device</button>' : ''}
-      ${cloudConflict ? '<div class="small mute" style="margin-top:10px">The other device has newer changes. Choose which copy to keep.</div><button class="btn" data-action="use-cloud-copy">Use newer cloud copy</button><button class="btn ghost" data-action="replace-cloud-copy">Keep this device and update cloud</button>' : ''}
-      <div class="btns"><button class="btn ghost" data-action="sync-now" ${pendingInitialCloud || cloudConflict ? 'disabled' : ''}>Sync now</button><button class="btn ghost" data-action="sync-signout">Sign out</button></div>`;
-  }
-  return `<div class="card"><b>Sync between devices</b><div class="small mute" style="margin:4px 0 8px">Use the same sign-in on your iPhone and Mac. Changes sync while the app is open.</div>${body}</div>`;
-}
-
-function settingsView() {
-  const startOpts = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${S.settings.startDay === i + 1 ? 'selected' : ''}>${i + 1}${['st', 'nd', 'rd'][i] || 'th'}</option>`).join('');
-  const groups = S.groups.map(g => `<button class="list-btn" data-action="edit-group" data-id="${g.id}"><span><span class="dot" style="display:inline-block;background:${g.color};margin-right:10px"></span>${esc(g.name)}</span><span class="mute small">${groupCats(g).length} categories · ${g.type}</span></button>`).join('');
-  return `${pageBack()}<h1>Settings</h1>
-  <div class="card"><b>Budget period</b><div class="small mute">Your budget month starts on this day. Use your pay day (e.g. 25th) for pay-cycle budgeting.</div>
-    <label for="startDay">Period starts on the</label><select id="startDay">${startOpts}</select></div>
-  ${syncPanel()}
-  <div class="card"><b>Accounts</b><div class="small mute" style="margin-bottom:6px">These names are used when importing statements and recording transfers. Tap a name to rename it.</div>${S.accounts.map((a, i) => `<button class="list-btn" data-action="rename-account" data-index="${i}"><span>${esc(a)}</span><span class="mute small">Rename</span></button>`).join('')}
-    <button class="btn ghost" data-action="add-account">Add account</button></div>
-  <div class="card"><b>Categories</b><div class="small mute" style="margin-bottom:6px">Tap a group to rename it, add or remove categories.</div>${groups}
-    <button class="btn ghost" data-action="add-group">Add group</button></div>
-  <div class="card"><b>Data</b><div class="small mute">Everything is stored only in this browser. Export a backup regularly: this data is personal information, so keep backups somewhere secure.</div>
-    <div class="btns"><button class="btn ghost" data-action="export-json">Backup (JSON)</button><button class="btn ghost" data-action="import-json">Restore</button></div>
-    <div class="btns"><button class="btn ghost" data-action="export-csv">Export CSV</button><button class="btn ghost" data-action="import-csv">Import bank CSV</button></div>
-    <button class="btn ghost" data-action="demo">Load sample data</button>
-    <button class="btn danger" data-action="wipe">Delete all data</button></div>
-  <div class="small mute" style="text-align:center">App version 10 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
-}
-
-const views = { budget: budgetView, tx: txView, reports: reportsView, settings: settingsView };
-function render() {
-  app.innerHTML = views[ui.tab]();
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
-  $('#fab').style.display = ui.tab === 'settings' ? 'none' : '';
-}
-
-/* ============ Modal ============ */
-const modal = $('#modal');
-function openModal(html) { modal.innerHTML = `<div class="sheet">${html}</div>`; modal.classList.add('open'); const f = modal.querySelector('input:not([type=radio]),select'); if (f && !matchMedia('(pointer:coarse)').matches) f.focus(); }
-function closeModal() { modal.classList.remove('open'); modal.innerHTML = ''; }
-modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
-
-function catOptions(type, sel) {
-  return S.groups.filter(g => (type === 'income') === (g.type === 'income')).map(g =>
-    `<optgroup label="${esc(g.name)}">${groupCats(g).map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
-}
-function simBox(t) {
-  if (!t) return '';
-  const n = similarTx(t).length; if (!n) return '';
-  const first = ['c_uncategorised', 'c_other_income'].includes(t.cat);
-  return `<label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px;margin-top:14px"><input type="checkbox" name="applyall" style="width:auto" ${first ? 'checked' : ''}> Also apply to ${n} other similar transaction${n === 1 ? '' : 's'} (all periods)</label>`;
-}
-function txForm(id) {
-  const t = id ? S.tx.find(x => x.id === id) : null;
-  const type = t ? (typeOf(t.cat) === 'income' ? 'income' : 'expense') : 'expense';
-  const defDate = (() => { const p = period(ui.off); const td = today(); return iso(ui.off === 0 ? td : p.sd); })();
-  openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
-    <div class="seg" style="width:100%"><label style="flex:1;margin:0"><input type="radio" name="type" value="expense" ${type === 'expense' ? 'checked' : ''} hidden><span class="segb">Expense</span></label>
-    <label style="flex:1;margin:0"><input type="radio" name="type" value="income" ${type === 'income' ? 'checked' : ''} hidden><span class="segb">Income</span></label></div>
-    <label for="f-amt">Amount (R)</label><input id="f-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
-    <label for="f-date">Date</label><input id="f-date" name="date" type="date" required value="${t ? t.date : defDate}">
-    <label for="f-cat">Category</label><select id="f-cat" name="cat">${catOptions(type, t ? t.cat : null)}</select>
-    <label for="f-note">Description</label><input id="f-note" name="note" type="text" maxlength="120" value="${esc(t ? t.note : '')}">
-    ${simBox(t)}
-    <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px;margin-top:14px"><input type="checkbox" name="refund" style="width:auto" ${t && isRefund(t) ? 'checked' : ''}> Refund / money back (reduces spending)</label>
-    <button class="btn" type="submit">Save</button>
-    ${t ? '<button class="btn danger" type="button" data-action="del-tx" data-id="' + t.id + '">Delete</button>' : ''}
-    <button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
-  styleSeg();
-}
-function styleSeg() {
-  const apply = () => modal.querySelectorAll('.segb').forEach(s => { const on = s.previousElementSibling.checked; s.style.cssText = `display:block;text-align:center;padding:8px;border-radius:99px;cursor:pointer;color:${on ? 'var(--ink)' : 'var(--mute)'};background:${on ? 'var(--card)' : 'transparent'};box-shadow:${on ? '0 1px 2px rgba(0,0,0,.12)' : 'none'}`; });
-  apply(); modal.querySelectorAll('input[name=type]').forEach(r => r.addEventListener('change', () => { apply(); $('#f-cat').innerHTML = catOptions(r.value, null); }));
-}
-
-function addMenu() {
-  openModal(`<h3>Add to your budget</h3>
-    <button class="btn" data-action="add-normal-tx">Income or expense</button>
-    <button class="btn ghost" data-action="add-transfer">Transfer between accounts</button>
-    <div class="small mute" style="margin-top:10px">Transfers are recorded on both accounts and excluded from income and spending.</div>
-    <button class="btn ghost" data-action="close">Cancel</button>`);
-}
-function transferForm(id) {
-  const t = id ? S.tx.find(x => x.id === id) : null;
-  const peer = t && t.link ? S.tx.find(x => x.id === t.link) : null;
-  const outgoing = t && peer ? (dirOf(t) === 'out' ? t : peer) : null;
-  const incoming = t && peer ? (dirOf(t) === 'in' ? t : peer) : null;
-  const accounts = [...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort();
-  const date = t ? t.date : iso(today());
-  const from = outgoing ? outgoing.acct : accounts[0] || '';
-  const to = incoming ? incoming.acct : accounts.find(a => a !== from) || '';
-  const opts = selected => accounts.map(a => `<option value="${esc(a)}" ${a === selected ? 'selected' : ''}>${esc(a)}</option>`).join('');
-  openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} account transfer</h3>
-    <form data-form="transfer" data-id="${t ? esc(t.id) : ''}">
-      <label for="x-from">From account</label><select id="x-from" name="from" required>${opts(from)}</select>
-      <label for="x-to">To account</label><select id="x-to" name="to" required>${opts(to)}</select>
-      <label for="x-amt">Amount (R)</label><input id="x-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
-      <label for="x-date">Date</label><input id="x-date" name="date" type="date" required value="${date}">
-      <label for="x-note">Note (optional)</label><input id="x-note" name="note" maxlength="80" placeholder="e.g. Move money to savings" value="">
-      <div class="small mute" style="margin-top:8px">Choose the source and destination accounts. Add or rename accounts in Settings. Both sides are linked automatically.</div>
-      <button class="btn" type="submit">${t ? 'Save transfer' : 'Record transfer'}</button>
-      ${t ? `<button class="btn danger" type="button" data-action="del-tx" data-id="${esc(t.id)}">Delete transfer pair</button>` : ''}
-      <button class="btn ghost" type="button" data-action="close">Cancel</button>
-    </form>`);
-}
-
-/* ============ Actions ============ */
-const actions = {
-  back() { if (history.state && history.state.budgetApp && Number(history.state.appDepth) > 0) history.back(); else navigateTab('budget'); },
-  prev() { ui.off--; render(); }, next() { ui.off++; render(); }, now() { ui.off = 0; render(); },
-  close: closeModal,
-  range(el) { ui.range = +el.dataset.n; render(); },
-  toggle(el) { const id = el.dataset.id; ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); el.closest('.group').classList.toggle('open'); },
-  'add-tx'() { addMenu(); },
-  'add-normal-tx'() { txForm(); },
-  'add-transfer'() { transferForm(); },
-  'add-account'() { const name = prompt('New account name'); if (!name || !name.trim()) return; const n = name.trim().slice(0, 60); if (S.accounts.some(a => a.toLowerCase() === n.toLowerCase())) return alert('That account already exists.'); S.accounts.push(n); save(); render(); },
-  'rename-account'(el) { const i = +el.dataset.index, old = S.accounts[i]; if (!old) return; const name = prompt('Rename account', old); if (!name || !name.trim()) return; const n = name.trim().slice(0, 60); if (S.accounts.some((a, j) => j !== i && a.toLowerCase() === n.toLowerCase())) return alert('That account name already exists.'); S.accounts[i] = n; S.tx.forEach(t => { if (t.acct === old) t.acct = n; }); for (const k in S.accountAliases) if (S.accountAliases[k] === old) S.accountAliases[k] = n; save(); render(); },
-  'sync-now'() { checkCloud(); },
-  'sync-signout'() { if (cloudClient) cloudClient.auth.signOut(); },
-  'use-cloud-copy'() { if (cloudConflict) applyCloudRow(cloudConflict); else if (pendingInitialCloud) applyCloudRow(pendingInitialCloud); },
-  'replace-cloud-copy'() { const row = cloudConflict || pendingInitialCloud; if (!row) return; cloudVersion = Number(row.revision); cloudConflict = pendingInitialCloud = null; cloudDirty = true; cloudMessage = 'Saving this device to the cloud…'; uploadCloud(); render(); },
-  'edit-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id); if (t && t.link && S.tx.some(x => x.id === t.link)) transferForm(t.id); else txForm(el.dataset.id); },
-  'del-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id), linked = t && t.link; if (confirm(linked ? 'Delete both sides of this linked transfer?' : 'Delete this transaction?')) { S.tx = S.tx.filter(x => x.id !== el.dataset.id && (!linked || x.id !== linked)); save(); closeModal(); render(); } },
-  'cat-tx'(el) { navigateTab('tx', { fcat: el.dataset.id, q: '', resetScroll: true }); },
-  'clear-fcat'() { ui.fcat = null; render(); },
-  'edit-budget'(el) {
-    const c = cat(el.dataset.id);
-    openModal(`<h3>${esc(c.name)}</h3><form data-form="budget" data-id="${c.id}"><label for="f-b">Budget per period (R)</label>
-      <input id="f-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${c.budget || ''}" placeholder="0.00">
-      <div class="small mute" style="margin-top:6px">Applies to every budget period. Leave empty to clear.</div>
-      <button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
-  },
-  'add-group'() {
-    openModal(`<h3>Add group</h3><form data-form="group" data-id=""><label for="g-n">Name</label><input id="g-n" name="name" required maxlength="40">
-      <label for="g-t">Type</label><select id="g-t" name="type"><option value="expense">Spending</option><option value="income">Income</option><option value="savings">Savings &amp; investments</option></select>
-      <button class="btn" type="submit">Add</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
-  },
-  'edit-group'(el) {
-    const g = grp(el.dataset.id);
-    const cats = groupCats(g).map(c => `<div class="list-btn"><span>${esc(c.name)}</span><span><button class="small" data-action="rename-cat" data-id="${c.id}" style="color:var(--green-d)">Rename</button> &nbsp; <button class="small neg" data-action="del-cat" data-id="${c.id}">Delete</button></span></div>`).join('');
-    openModal(`<h3>${esc(g.name)}</h3><form data-form="group" data-id="${g.id}"><label for="g-n">Group name</label><input id="g-n" name="name" required maxlength="40" value="${esc(g.name)}"><button class="btn" type="submit">Save name</button></form>
-      <h2 style="font-size:16px">Categories</h2>${cats}
-      <form data-form="newcat" data-id="${g.id}" class="row" style="margin-top:12px"><input name="name" placeholder="New category" required maxlength="40"><button class="btn sm" type="submit">Add</button></form>
-      <button class="btn danger" data-action="del-group" data-id="${g.id}">Delete group</button><button class="btn ghost" data-action="close">Close</button>`);
-  },
-  'rename-cat'(el) { const c = cat(el.dataset.id), n = prompt('Rename category', c.name); if (n && n.trim()) { c.name = n.trim(); save(); actions['edit-group']({ dataset: { id: c.groupId } }); render(); } },
-  'del-cat'(el) {
-    const c = cat(el.dataset.id), used = S.tx.filter(t => t.cat === c.id).length;
-    if (used) {
-      const u = typeOf(c.id) === 'income' ? 'c_other_income' : 'c_uncategorised';
-      if (u === c.id || !cat(u)) return alert('This category holds transactions and is the fallback category, so it cannot be deleted.');
-      if (!confirm(`${used} transaction(s) use "${c.name}". They will move to ${cat(u).name}. Continue?`)) return;
-      S.tx.forEach(t => { if (t.cat === c.id) t.cat = u; });
-    } else if (!confirm(`Delete "${c.name}"?`)) return;
-    S.cats = S.cats.filter(x => x.id !== c.id); for (const k in S.rules) if (S.rules[k] === c.id) delete S.rules[k];
-    save(); actions['edit-group']({ dataset: { id: c.groupId } }); render();
-  },
-  'del-group'(el) {
-    const g = grp(el.dataset.id);
-    if (S.cats.some(c => c.groupId === g.id && S.tx.some(t => t.cat === c.id))) return alert('This group has transactions. Move or delete them first, or delete its categories one by one.');
-    if (!confirm(`Delete group "${g.name}" and its categories?`)) return;
-    S.cats = S.cats.filter(c => c.groupId !== g.id); S.groups = S.groups.filter(x => x.id !== g.id); save(); closeModal(); render();
-  },
-  demo() { if (S.tx.length && !confirm('Add sample transactions to your existing data?')) return; demoData(); save(); ui.tab = 'budget'; ui.off = 0; closeModal(); render(); },
-  wipe() { if (confirm('Delete ALL data in this browser? This cannot be undone. Make a backup first.') && confirm('Really delete everything?')) { S = defaults(); save(); ui.off = 0; render(); } },
-  'export-json'() { download(`budget-backup-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); },
-  'export-csv'() {
-    const rows = [['Date', 'Type', 'Group', 'Category', 'Description', 'Amount']].concat(S.tx.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => { const c = cat(t.cat), g = c && grp(c.groupId); return [t.date, g ? g.type : '', g ? g.name : '', c ? c.name : '', t.note || '', t.amount.toFixed(2)]; }));
-    download(`transactions-${iso(today())}.csv`, rows.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
-  },
-  'import-json'() { pickFile('.json', txt => { try { const d = JSON.parse(txt); if (d.v !== 1 || !Array.isArray(d.tx) || !Array.isArray(d.cats) || !Array.isArray(d.groups)) throw 0; if (!confirm('Replace ALL current data with this backup?')) return; S = d; S.rules = S.rules || {}; ensureAccounts(S); if (!S.seeded) S.seeded = GROUP_DEFS.flatMap(g => g[4]).map(slug).filter(id => !ADDED.includes(id)); seedMissing(S); save(); render(); } catch (e) { alert('That file is not a valid backup.'); } }); },
-  'import-csv'() { pickFiles('.csv,text/csv', importFiles); },
-};
-
-function csvCell(v) { v = String(v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
-function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
-function pickFile(accept, cb) { const f = $('#file'); f.accept = accept; f.multiple = false; f.value = ''; f.onchange = () => { const file = f.files[0]; if (!file) return; const r = new FileReader(); r.onload = () => cb(String(r.result)); r.readAsText(file); }; f.click(); }
-function pickFiles(accept, cb) {
-  const f = $('#file'); f.accept = accept; f.multiple = true; f.value = '';
-  f.onchange = () => { const files = [...f.files]; if (!files.length) return;
-    Promise.all(files.map(file => new Promise(res => { const r = new FileReader(); r.onload = () => res({ name: file.name, text: String(r.result) }); r.onerror = () => res({ name: file.name, text: '' }); r.readAsText(file); }))).then(cb); };
-  f.click();
-}
-
-/* ---- bank CSV import ---- */
-function parseCsv(text) {
-  const rows = []; let row = [], cur = '', q = false;
-  text = text.replace(/^﻿/, '');
-  const delim = (text.split('\n')[0].match(/;/g) || []).length > (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
-    else if (ch === '"') q = true;
-    else if (ch === delim) { row.push(cur); cur = ''; }
-    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); cur = ''; if (row.some(c => c.trim())) rows.push(row); row = []; }
-    else cur += ch;
-  }
-  row.push(cur); if (row.some(c => c.trim())) rows.push(row);
-  return rows;
-}
-const parseAmt = s => { s = String(s || '').replace(/[R\s ]/gi, ''); if (!s) return NaN; if (/,\d{1,2}$/.test(s) && !/\./.test(s)) s = s.replace(',', '.'); else s = s.replace(/,/g, ''); if (/^\(.*\)$/.test(s)) s = '-' + s.slice(1, -1); return parseFloat(s); };
-function parseDate(s) {
-  s = String(s || '').trim(); let m;
-  if ((m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-  if ((m = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/))) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}`;
-  if ((m = s.match(/^(\d{1,2})[-\s]?([A-Za-z]{3})[a-z]*[-\s]?(\d{4})$/))) { const mi = MON.findIndex(x => x.toLowerCase() === m[2].toLowerCase()); if (mi >= 0) return `${m[3]}-${String(mi + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
-  return null;
-}
-const norm = s => String(s || '').toLowerCase().replace(/[0-9]+/g, '').replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
-// Remove card / account / phone numbers so they are never stored in the app.
-const cleanNote = s => String(s || '').replace(/\+?\d[\d*]{5,}/g, ' ').replace(/\s+/g, ' ').replace(/[-+\s]+$/, '').trim().slice(0, 120);
-const cleanAccount = s => String(s || '').trim().replace(/\d{5,}/g, n => `••${n.slice(-4)}`).replace(/\s+/g, ' ').slice(0, 60);
-
-/* Built-in keyword rules (South African banking descriptions). First match wins; your own corrections
- * (learned rules) always take priority. Optional 3rd item limits a rule to money 'in' or 'out'. */
-const KEYWORD_RULES = [
-  [/payment - thank you|debicheck|internet banking trans|^g3 /i, 'Transfers', 'in'],
-  [/unp\s*$|unpaid|declined|no funds alert|instant payment fee|payment fee|withdrawal fee|ssd withdrawal|sms notification|vat on fee|cross border|card fee|^pi\b/i, 'Transaction fees'],
-  [/facility fee|maintenance fee|monthly (account )?fee|service fee/i, 'Monthly account fees'],
-  [/^interest\b|interest \d{2}\/\d{2}|overdraft interest|finance charge/i, 'Finance charges'],
-  [/salary|wages|payroll|innate tech/i, 'Salaries & Wages'],
-  [/loan|lening|finchoice/i, 'Loan proceeds', 'in'],
-  [/loan repay|loan instal/i, 'Personal loan', 'out'],
-  [/wesbank|vehicle finance|mfc|mercedes-benz fin|toyota fin/i, 'Vehicle finance'],
-  [/nedcard|a p o payment|credit card|^cc$|discbank|^g3 |capitec card|absa card/i, 'Credit card', 'out'],
-  [/pay just now|stitch bnpl|payflex|mobicred|zero pay|bnpl|store acc/i, 'Store accounts'],
-  [/outsurance|santam|miway|king price|dotsure|hollard|1st for women/i, 'Vehicle insurance'],
-  [/disc prem|discovery (health|life|prem)|bonitas|momentum health|medihelp|bestmed|gems|fedhealth/i, 'Medical aid'],
-  [/mutual fed|old mutual|sanlam|liberty|nedic|insurance|assurance|funeral|policy/i, 'Other insurance'],
-  [/\bmtn\b|vodacom|telkom mobile|cell c|\brain\b|esim/i, 'Cellphone'],
-  [/fibre|afrihost|webafrica|vumatel|openserve|rsaweb|telkom adsl|cool ideas/i, 'Internet & fibre'],
-  [/\brent\b|bond payment|home loan|levy/i, 'Rent / Bond'],
-  [/prepaid elec|eskom|city power|municipal|water & elec|prepaid water/i, 'Electricity & water'],
-  [/icloud|app store|apple\.com|netflix|disney|showmax|spotify|dstv|youtube|google (one|storage)|microsoft|adobe|openai|chatgpt|paddle\.net|subscription/i, 'Subscriptions'],
-  [/parking|admyt|e-?toll|gautrain|\buber\b|\bbolt\b/i, 'Transport & e-hailing'],
-  [/mcdonald|kfc|nando|steers|wimpy|restaurant|cafe|coffee|koffie|starbucks|seattle|milky lane|aroma|\bvida\b|\bmr ?d\b|uber ?eats|pizza|burger|food cour/i, 'Eating out & takeaways'],
-  [/oculus|steam\b|playstation|xbox|nintendo|casino|cinema|ster-kinekor|nu metro|computicket|quicket/i, 'Entertainment'],
-  [/checkers|pnp|pick n pay|woolworths food|spar\b|shoprite|food lover|ok foods|makro foods|boxer/i, 'Groceries'],
-  [/\bpets?\b|\bvet\b|veterinar|furry|animal/i, 'Pets'],
-  [/dischem|clicks|pharm|apteek|\bdr\b|doctor|dentist|optom|specsavers|medical|hospital|pathcare|lancet|surgery/i, 'Health & pharmacy'],
-  [/engen|\bshell\b|\bbp\b|sasol|total ?energies|caltex|fuel|petrol/i, 'Fuel'],
-  [/car ?wash|rtmc|dltc|licen[cs]e|tyre|midas|autozone/i, 'Vehicle running costs'],
-  [/\bhair|salon|barber|beauty|\bnails\b|\bspa\b/i, 'Personal care'],
-  [/takealot|amazon|temu|shein|builders|game stores|hirsch|mrph|mrpriceh|mr price home|onedayonly|qnap/i, 'Shopping'],
-  [/edgars|truworths|foschini|mr price|h&m|zara|cotton on|pep\b|ackermans|woolworths/i, 'Clothing'],
-  [/school|creche|tuition|varsity|university|college/i, 'School fees & education'],
-  [/atm cash|cash withdrawal|atm withdrawal|\batm\b/i, 'Cash withdrawals'],
-  [/nedbank - |own account|transfer (to|from)/i, 'Transfers'],
-];
-function suggestCat(desc, inbound) {
-  const okDir = id => {
-    const k = cat(id), g = k && grp(k.groupId); if (!g) return false;
-    if (g.type === 'transfer') return k.dir === (inbound ? 'in' : 'out');
-    if (inbound) return g.type === 'income' || (g.type === 'expense' && !['g_debt', 'g_unc'].includes(g.id)); // expense + inbound = refund
-    return g.type !== 'income';
-  };
-  const learned = S.rules[norm(cleanNote(desc))]; if (learned && okDir(learned)) return learned;
-  for (const [re, name, only] of KEYWORD_RULES) {
-    if (only && only !== (inbound ? 'in' : 'out')) continue;
-    if (!re.test(desc)) continue;
-    const id = name === 'Transfers' ? (inbound ? 'c_transfers_in' : 'c_transfers_out') : slug(name);
-    if (okDir(id)) return id;
-  }
-  return inbound ? 'c_other_income' : 'c_uncategorised';
-}
-
-/* ---- statement parsing ---- */
-const SKIP_ROW = /^(carried|brought) forward$|provisional statement|debit rate increased/i;
-function parseStatement(text) {
-  const rows = parseCsv(text); if (rows.length < 2) return { err: 'No rows found.' };
-  // Nedbank exports start with "Account Number" / "Account Description" lines; keep only the last 4 digits.
-  let acct = '', sourceKey = '';
-  const numRow = rows.slice(0, 6).find(r => /account number/i.test(r[0])), dscRow = rows.slice(0, 6).find(r => /account description/i.test(r[0]));
+  <div class="kpis"><div class="kpi"><span class="mute …7922 tokens truncated…0, 6).find(r => /account number/i.test(r[0])), dscRow = rows.slice(0, 6).find(r => /account description/i.test(r[0]));
   if (numRow) { sourceKey = String(numRow[1] || '').replace(/\D/g, '').slice(-4); acct = `${String(dscRow && dscRow[1] || 'Account').trim()} ••${sourceKey}`; }
   const items = []; let bad = 0, skipped = 0;
   const push = (date, raw, a) => {
@@ -816,6 +520,7 @@ function localHasData() {
   const expectedCats = GROUP_DEFS.reduce((n, g) => n + g[4].length, 0);
   return S.tx.length > 0 || S.cats.some(c => c.budget > 0) || S.settings.startDay !== 1 ||
     S.groups.length !== GROUP_DEFS.length || S.cats.length !== expectedCats || Object.keys(S.rules || {}).length > 0 ||
+    Object.values(S.accountSettings || {}).some(a => a && (a.isDebt || Number(a.openingBalance) || Number(a.allowedDebt))) ||
     JSON.stringify(S.accounts) !== JSON.stringify(DEFAULT_ACCOUNTS);
 }
 async function startCloudSession(session) {
@@ -905,6 +610,23 @@ document.addEventListener('submit', async e => {
     if (entries.some(x => !x.account)) return alert('Choose an account for every statement.');
     pendingImports = []; closeModal(); importMapped(entries); return;
   }
+  if (f.dataset.form === 'account') {
+    const oldName = f.dataset.name, name = cleanAccount(d.name), index = S.accounts.indexOf(oldName);
+    if (index < 0 || !name) return alert('Enter an account name.');
+    if (S.accounts.some((a, i) => i !== index && a.toLowerCase() === name.toLowerCase())) return alert('That account name already exists.');
+    const isDebt = d.isDebt === 'on', openingBalance = d.openingBalance === '' ? 0 : r2(Number(d.openingBalance)), allowedDebt = d.allowedDebt === '' ? 0 : r2(Number(d.allowedDebt));
+    if (!d.asOf) return alert('Choose the opening balance date.');
+    if (isDebt && openingBalance > 0) return alert('Enter debt as a negative opening balance, for example -25000.');
+    if (allowedDebt < 0 || !Number.isFinite(openingBalance) || !Number.isFinite(allowedDebt)) return alert('Enter valid amounts.');
+    S.accounts[index] = name;
+    if (oldName !== name) {
+      S.tx.forEach(t => { if (t.acct === oldName) t.acct = name; });
+      for (const k in S.accountAliases) if (S.accountAliases[k] === oldName) S.accountAliases[k] = name;
+      delete S.accountSettings[oldName];
+    }
+    S.accountSettings[name] = { isDebt, openingBalance: isDebt ? openingBalance : 0, asOf: d.asOf, allowedDebt: isDebt ? allowedDebt : 0 };
+    save(); closeModal(); render(); return;
+  }
   if (f.dataset.form === 'transfer') {
     const amount = r2(parseFloat(d.amount)), from = cleanAccount(d.from), to = cleanAccount(d.to);
     if (!(amount > 0) || !d.date || !from || !to) return;
@@ -926,10 +648,10 @@ document.addEventListener('submit', async e => {
     const kc = cat(d.cat), dir = typeOf(d.cat) === 'income' ? 'in' : kc && kc.dir ? kc.dir : d.refund ? 'in' : 'out';
     if (id) {
       const orig = S.tx.find(t => t.id === id), sim = d.applyall ? similarTx(orig) : [];   // find matches before the note/category change
-      Object.assign(orig, { amount, date: d.date, cat: d.cat, note, dir });
+      Object.assign(orig, { amount, date: d.date, cat: d.cat, note, dir, acct: d.acct || '' });
       sim.forEach(x => { x.cat = d.cat; x.dir = dir; });
       if (sim.length) setTimeout(() => toast(`Also updated ${sim.length} similar transaction${sim.length === 1 ? '' : 's'}`), 0);
-    } else S.tx.push({ id: uid(), amount, date: d.date, cat: d.cat, note, dir });
+    } else S.tx.push({ id: uid(), amount, date: d.date, cat: d.cat, note, dir, ...(d.acct ? { acct: d.acct } : {}) });
     if (note) S.rules[norm(note)] = d.cat;
   } else if (f.dataset.form === 'budget') { cat(id).budget = d.budget === '' ? 0 : Math.max(0, r2(parseFloat(d.budget) || 0)); }
   else if (f.dataset.form === 'group') {
