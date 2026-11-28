@@ -189,6 +189,7 @@ function periodPicker(p) {
     <button class="label" data-action="now" title="Back to current period">${esc(p.label)}</button>
     <button data-action="next" aria-label="Next period">›</button></div>`;
 }
+function pageBack() { return '<button class="page-back" type="button" data-action="back">← Back</button>'; }
 
 function trendSVG(n) {
   const data = [];
@@ -244,7 +245,7 @@ function budgetView() {
 
   html += `<div class="card"><div class="row between"><b style="font-size:18px">Spending trend</b>
     <div class="seg">${[6, 12].map(n => `<button class="${ui.range === n ? 'on' : ''}" data-action="range" data-n="${n}">${n}M</button>`).join('')}</div></div>
-    <div style="margin-top:8px">${trendSVG(ui.range)}</div><div class="small mute">Dashed line = monthly spending budget</div></div>`;
+    <div class="trend-chart">${trendSVG(ui.range)}</div><div class="small mute">Dashed line = monthly spending budget</div></div>`;
 
   // Income
   const incG = S.groups.filter(g => g.type === 'income');
@@ -284,7 +285,7 @@ function txView() {
   if (ui.fcat) list = list.filter(t => t.cat === ui.fcat);
   if (q) list = list.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q));
   list.sort((a, b) => b.date.localeCompare(a.date) || (b.id > a.id ? 1 : -1));
-  return `<h1>Transactions</h1>${periodPicker(p)}
+  return `${pageBack()}<h1>Transactions</h1>${periodPicker(p)}
     <input class="search" id="q" type="search" placeholder="Search description, category or amount" value="${esc(ui.q)}">
     ${ui.fcat ? `<span class="chip">${esc((cat(ui.fcat) || {}).name)} <button data-action="clear-fcat" aria-label="Clear filter">✕</button></span>` : ''}
     <div id="txlist">${txList(list)}</div>`;
@@ -331,7 +332,7 @@ function reportsView() {
   for (let i = 11; i >= 0; i--) { const pp = period(ui.off - i), tt = totals(pp); hist.push({ pp, tt }); }
   const histRows = hist.reverse().map(({ pp, tt }) => `<tr><td>${esc(pp.tag)} ${pp.ed.getFullYear()}</td><td class="num">${moneyShort(tt.income)}</td><td class="num">${moneyShort(tt.spent)}</td><td class="num ${tt.income - tt.spent < 0 ? 'neg' : ''}">${moneyShort(tt.income - tt.spent)}</td></tr>`).join('');
 
-  return `<h1>Reports</h1>${periodPicker(p)}
+  return `${pageBack()}<h1>Reports</h1>${periodPicker(p)}
   <div class="kpis"><div class="kpi"><span class="mute small">Savings rate</span><b>${pc(rate)}</b></div>
     <div class="kpi"><span class="mute small">Spend / income</span><b class="${exr > 1 ? 'neg' : ''}">${pc(exr)}</b></div>
     <div class="kpi"><span class="mute small">Debt / income</span><b class="${dti > 0.3 ? 'neg' : ''}">${pc(dti)}</b></div></div>
@@ -375,7 +376,7 @@ function syncPanel() {
 function settingsView() {
   const startOpts = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${S.settings.startDay === i + 1 ? 'selected' : ''}>${i + 1}${['st', 'nd', 'rd'][i] || 'th'}</option>`).join('');
   const groups = S.groups.map(g => `<button class="list-btn" data-action="edit-group" data-id="${g.id}"><span><span class="dot" style="display:inline-block;background:${g.color};margin-right:10px"></span>${esc(g.name)}</span><span class="mute small">${groupCats(g).length} categories · ${g.type}</span></button>`).join('');
-  return `<h1>Settings</h1>
+  return `${pageBack()}<h1>Settings</h1>
   <div class="card"><b>Budget period</b><div class="small mute">Your budget month starts on this day. Use your pay day (e.g. 25th) for pay-cycle budgeting.</div>
     <label for="startDay">Period starts on the</label><select id="startDay">${startOpts}</select></div>
   ${syncPanel()}
@@ -471,6 +472,7 @@ function transferForm(id) {
 
 /* ============ Actions ============ */
 const actions = {
+  back() { if (history.state && history.state.budgetApp && Number(history.state.appDepth) > 0) history.back(); else navigateTab('budget'); },
   prev() { ui.off--; render(); }, next() { ui.off++; render(); }, now() { ui.off = 0; render(); },
   close: closeModal,
   range(el) { ui.range = +el.dataset.n; render(); },
