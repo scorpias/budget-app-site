@@ -148,20 +148,22 @@ const groupSum = (g, by) => r2(groupCats(g).reduce((a, c) => a + (by[c.id] || 0)
 const groupBudget = g => r2(groupCats(g).reduce((a, c) => a + (c.budget || 0), 0));
 
 /* ============ UI state ============ */
-const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), q: '', fcat: null, scrollByTab: {} };
+const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), q: '', fcat: null, accountFilter: null, scrollByTab: {} };
 const app = $('#app');
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
 function navigationState() {
   return { budgetApp: true, appDepth: history.state && history.state.budgetApp ? Number(history.state.appDepth) || 0 : 0,
-    tab: ui.tab, off: ui.off, range: ui.range, q: ui.q, fcat: ui.fcat, scroll: window.scrollY };
+    tab: ui.tab, off: ui.off, range: ui.range, q: ui.q, fcat: ui.fcat, accountFilter: ui.accountFilter, scroll: window.scrollY };
 }
 function navigateTab(tab, options = {}) {
   if (tab === ui.tab) return;
   ui.scrollByTab[ui.tab] = window.scrollY;
   if (history.state && history.state.budgetApp) history.replaceState(navigationState(), '');
-  if (tab !== 'tx') ui.fcat = null;
+  if (tab !== 'tx') { ui.fcat = null; ui.accountFilter = null; }
+  else if (options.account === undefined) ui.accountFilter = null;
   if (options.fcat !== undefined) ui.fcat = options.fcat;
+  if (options.account !== undefined) ui.accountFilter = options.account;
   if (options.q !== undefined) ui.q = options.q;
   if (options.resetScroll) ui.scrollByTab[tab] = 0;
   ui.tab = tab;
@@ -175,7 +177,7 @@ function navigateTab(tab, options = {}) {
 function restoreNavigation(state) {
   if (!state || !state.budgetApp) return;
   ui.tab = state.tab || 'budget'; ui.off = Number(state.off) || 0;
-  ui.range = Number(state.range) || 6; ui.q = state.q || ''; ui.fcat = state.fcat || null;
+  ui.range = Number(state.range) || 6; ui.q = state.q || ''; ui.fcat = state.fcat || null; ui.accountFilter = state.accountFilter || null;
   ui.scrollByTab[ui.tab] = Number(state.scroll) || 0;
   render();
   requestAnimationFrame(() => window.scrollTo(0, Number(state.scroll) || 0));
@@ -286,13 +288,24 @@ function groupCard(g, t, p, isIncome, incLeft) {
 }
 
 function txView() {
-  const p = period(ui.off), q = ui.q.trim().toLowerCase();
+  const p = period(ui.off), q = ui.q.trim().toLowerCase(), account = ui.accountFilter;
   let list = S.tx.filter(t => t.date >= p.s && t.date <= p.e);
+  if (account) list = list.filter(t => t.acct === account);
   if (ui.fcat) list = list.filter(t => t.cat === ui.fcat);
   if (q) list = list.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q));
   list.sort((a, b) => b.date.localeCompare(a.date) || (b.id > a.id ? 1 : -1));
-  return `${pageBack()}<h1>Transactions</h1>${periodPicker(p)}
+  const heading = account ? `${pageBack()}<h1>${esc(account)}</h1>` : `${pageBack()}<h1>Transactions</h1>`;
+  let summary = '';
+  if (account) {
+    const received = r2(list.filter(t => dirOf(t) === 'in').reduce((n, t) => n + t.amount, 0));
+    const spent = r2(list.filter(t => dirOf(t) !== 'in').reduce((n, t) => n + t.amount, 0));
+    const cfg = S.accountSettings[account] || {}, balance = accountBalance(account), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -balance);
+    summary = `<div class="grid2"><div class="card"><div class="small mute">Received this period</div><div class="big num pos">${money(received)}</div></div><div class="card"><div class="small mute">Spent this period</div><div class="big num">${money(spent)}</div></div></div>` +
+      (cfg.isDebt ? `<div class="card account-balance-card"><div><div class="small mute">Current balance</div><div class="big num ${limit > 0 && debt > limit ? 'neg' : ''}">${money(balance)}</div></div><div class="small mute">Allowed debt ${limit ? money(limit) : 'not set'}${limit > 0 && debt > limit ? ` · ${money(debt - limit)} over limit` : ''}</div></div>` : '');
+  }
+  return `${heading}${periodPicker(p)}${summary}
     <input class="search" id="q" type="search" placeholder="Search description, category or amount" value="${esc(ui.q)}">
+    ${account ? `<span class="chip">Account: ${esc(account)} <button data-action="clear-account-filter" aria-label="Show all transactions">✕</button></span>` : ''}
     ${ui.fcat ? `<span class="chip">${esc((cat(ui.fcat) || {}).name)} <button data-action="clear-fcat" aria-label="Clear filter">✕</button></span>` : ''}
     <div id="txlist">${txList(list)}</div>`;
 }
@@ -389,7 +402,7 @@ function settingsView() {
   <div class="card"><b>Accounts</b><div class="small mute" style="margin-bottom:6px">Configure accounts here. Mark debt accounts, enter their signed opening balance and allowed debt. Later transactions and transfers update each balance automatically.</div>${S.accounts.map((a, i) => {
     const cfg = S.accountSettings[a] || {}, bal = accountBalance(a), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -bal), over = cfg.isDebt && limit > 0 && debt > limit;
     const details = cfg.isDebt ? `<div class="small ${over ? 'neg' : 'mute'}">Balance ${money(bal)} · Allowed debt ${limit ? money(limit) : 'not set'}${over ? ` · ${money(debt - limit)} over limit` : ''}</div>` : '';
-    return `<div class="account-setting"><div class="grow"><b>${esc(a)}</b>${details}</div><button class="btn sm ghost" data-action="configure-account" data-index="${i}">Configure</button></div>`;
+    return `<div class="account-setting"><div class="grow"><b>${esc(a)}</b>${details}</div><button class="btn sm ghost" data-action="view-account" data-account="${esc(a)}">Activity</button><button class="btn sm ghost" data-action="configure-account" data-index="${i}">Configure</button></div>`;
   }).join('')}
     <button class="btn ghost" data-action="add-account">Add account</button></div>
   <div class="card"><b>Categories</b><div class="small mute" style="margin-bottom:6px">Tap a group to rename it, add or remove categories.</div>${groups}
@@ -501,6 +514,7 @@ const actions = {
     <label for="allowed-debt">Allowed debt limit (R)</label><input id="allowed-debt" name="allowedDebt" type="number" min="0" step="0.01" value="${cfg.isDebt && Number(cfg.allowedDebt) ? Number(cfg.allowedDebt) : ''}" placeholder="e.g. 50000">
     <div class="small mute">Transactions dated after the opening balance date change the balance. Incoming payments move debt towards zero; outgoing purchases increase the debt.</div>
     <button class="btn" type="submit">Save account</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`); },
+  'view-account'(el) { navigateTab('tx', { account: el.dataset.account, q: '', fcat: null, resetScroll: true }); },
   'sync-now'() { checkCloud(); },
   'sync-signout'() { if (cloudClient) cloudClient.auth.signOut(); },
   'use-cloud-copy'() { if (cloudConflict) applyCloudRow(cloudConflict); else if (pendingInitialCloud) applyCloudRow(pendingInitialCloud); },
@@ -509,6 +523,7 @@ const actions = {
   'del-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id), linked = t && t.link; if (confirm(linked ? 'Delete both sides of this linked transfer?' : 'Delete this transaction?')) { S.tx = S.tx.filter(x => x.id !== el.dataset.id && (!linked || x.id !== linked)); save(); closeModal(); render(); } },
   'cat-tx'(el) { navigateTab('tx', { fcat: el.dataset.id, q: '', resetScroll: true }); },
   'clear-fcat'() { ui.fcat = null; render(); },
+  'clear-account-filter'() { ui.accountFilter = null; render(); },
   'edit-budget'(el) {
     const c = cat(el.dataset.id);
     openModal(`<h3>${esc(c.name)}</h3><form data-form="budget" data-id="${c.id}"><label for="f-b">Budget per period (R)</label>
@@ -895,7 +910,7 @@ document.addEventListener('touchend', e => {
 }, { passive: true });
 document.addEventListener('touchcancel', () => { backSwipe = null; }, { passive: true });
 document.addEventListener('input', e => {
-  if (e.target.id === 'q') { ui.q = e.target.value; const p = period(ui.off), q = ui.q.trim().toLowerCase(); let l = S.tx.filter(t => t.date >= p.s && t.date <= p.e); if (ui.fcat) l = l.filter(t => t.cat === ui.fcat); if (q) l = l.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q)); l.sort((a, b) => b.date.localeCompare(a.date)); $('#txlist').innerHTML = txList(l); }
+  if (e.target.id === 'q') { ui.q = e.target.value; const p = period(ui.off), q = ui.q.trim().toLowerCase(); let l = S.tx.filter(t => t.date >= p.s && t.date <= p.e); if (ui.accountFilter) l = l.filter(t => t.acct === ui.accountFilter); if (ui.fcat) l = l.filter(t => t.cat === ui.fcat); if (q) l = l.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q)); l.sort((a, b) => b.date.localeCompare(a.date)); $('#txlist').innerHTML = txList(l); }
 });
 document.addEventListener('change', e => { if (e.target.id === 'startDay') { S.settings.startDay = +e.target.value; ui.off = 0; save(); render(); } });
 document.addEventListener('submit', async e => {
