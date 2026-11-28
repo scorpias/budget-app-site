@@ -419,7 +419,7 @@ function txForm(id) {
   const t = id ? S.tx.find(x => x.id === id) : null;
   const type = t ? (typeOf(t.cat) === 'income' ? 'income' : 'expense') : 'expense';
   const defDate = (() => { const p = period(ui.off); const td = today(); return iso(ui.off === 0 ? td : p.sd); })();
-  openModal(`<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
+  openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
     <div class="seg" style="width:100%"><label style="flex:1;margin:0"><input type="radio" name="type" value="expense" ${type === 'expense' ? 'checked' : ''} hidden><span class="segb">Expense</span></label>
     <label style="flex:1;margin:0"><input type="radio" name="type" value="income" ${type === 'income' ? 'checked' : ''} hidden><span class="segb">Income</span></label></div>
     <label for="f-amt">Amount (R)</label><input id="f-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
@@ -455,7 +455,7 @@ function transferForm(id) {
   const from = outgoing ? outgoing.acct : accounts[0] || '';
   const to = incoming ? incoming.acct : accounts.find(a => a !== from) || '';
   const opts = selected => accounts.map(a => `<option value="${esc(a)}" ${a === selected ? 'selected' : ''}>${esc(a)}</option>`).join('');
-  openModal(`<h3>${t ? 'Edit' : 'Add'} account transfer</h3>
+  openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} account transfer</h3>
     <form data-form="transfer" data-id="${t ? esc(t.id) : ''}">
       <label for="x-from">From account</label><select id="x-from" name="from" required>${opts(from)}</select>
       <label for="x-to">To account</label><select id="x-to" name="to" required>${opts(to)}</select>
@@ -944,3 +944,4 @@ history.replaceState(navigationState(), '');
 render();
 initCloud();
 })();
+
