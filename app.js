@@ -142,8 +142,38 @@ const groupSum = (g, by) => r2(groupCats(g).reduce((a, c) => a + (by[c.id] || 0)
 const groupBudget = g => r2(groupCats(g).reduce((a, c) => a + (c.budget || 0), 0));
 
 /* ============ UI state ============ */
-const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), q: '', fcat: null };
+const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), q: '', fcat: null, scrollByTab: {} };
 const app = $('#app');
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+
+function navigationState() {
+  return { budgetApp: true, appDepth: history.state && history.state.budgetApp ? Number(history.state.appDepth) || 0 : 0,
+    tab: ui.tab, off: ui.off, range: ui.range, q: ui.q, fcat: ui.fcat, scroll: window.scrollY };
+}
+function navigateTab(tab, options = {}) {
+  if (tab === ui.tab) return;
+  ui.scrollByTab[ui.tab] = window.scrollY;
+  if (history.state && history.state.budgetApp) history.replaceState(navigationState(), '');
+  if (tab !== 'tx') ui.fcat = null;
+  if (options.fcat !== undefined) ui.fcat = options.fcat;
+  if (options.q !== undefined) ui.q = options.q;
+  if (options.resetScroll) ui.scrollByTab[tab] = 0;
+  ui.tab = tab;
+  const next = navigationState();
+  next.appDepth = (history.state && history.state.budgetApp ? Number(history.state.appDepth) || 0 : 0) + 1;
+  next.scroll = ui.scrollByTab[tab] || 0;
+  history.pushState(next, '');
+  render();
+  requestAnimationFrame(() => window.scrollTo(0, next.scroll));
+}
+function restoreNavigation(state) {
+  if (!state || !state.budgetApp) return;
+  ui.tab = state.tab || 'budget'; ui.off = Number(state.off) || 0;
+  ui.range = Number(state.range) || 6; ui.q = state.q || ''; ui.fcat = state.fcat || null;
+  ui.scrollByTab[ui.tab] = Number(state.scroll) || 0;
+  render();
+  requestAnimationFrame(() => window.scrollTo(0, Number(state.scroll) || 0));
+}
 
 /* ============ Components ============ */
 function ring(pct, color, size, stroke, over) {
@@ -358,7 +388,7 @@ function settingsView() {
     <div class="btns"><button class="btn ghost" data-action="export-csv">Export CSV</button><button class="btn ghost" data-action="import-csv">Import bank CSV</button></div>
     <button class="btn ghost" data-action="demo">Load sample data</button>
     <button class="btn danger" data-action="wipe">Delete all data</button></div>
-  <div class="small mute" style="text-align:center">App version 8 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
+  <div class="small mute" style="text-align:center">App version 10 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
 const views = { budget: budgetView, tx: txView, reports: reportsView, settings: settingsView };
@@ -456,7 +486,7 @@ const actions = {
   'replace-cloud-copy'() { const row = cloudConflict || pendingInitialCloud; if (!row) return; cloudVersion = Number(row.revision); cloudConflict = pendingInitialCloud = null; cloudDirty = true; cloudMessage = 'Saving this device to the cloud…'; uploadCloud(); render(); },
   'edit-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id); if (t && t.link && S.tx.some(x => x.id === t.link)) transferForm(t.id); else txForm(el.dataset.id); },
   'del-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id), linked = t && t.link; if (confirm(linked ? 'Delete both sides of this linked transfer?' : 'Delete this transaction?')) { S.tx = S.tx.filter(x => x.id !== el.dataset.id && (!linked || x.id !== linked)); save(); closeModal(); render(); } },
-  'cat-tx'(el) { ui.fcat = el.dataset.id; ui.q = ''; ui.tab = 'tx'; render(); },
+  'cat-tx'(el) { navigateTab('tx', { fcat: el.dataset.id, q: '', resetScroll: true }); },
   'clear-fcat'() { ui.fcat = null; render(); },
   'edit-budget'(el) {
     const c = cat(el.dataset.id);
@@ -814,8 +844,34 @@ function initCloud() {
 /* ============ Events ============ */
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-action]'); if (el) { const f = actions[el.dataset.action]; if (f) { e.preventDefault(); f(el); } return; }
-  const tab = e.target.closest('[data-tab]'); if (tab) { ui.tab = tab.dataset.tab; if (ui.tab !== 'tx') ui.fcat = null; render(); scrollTo(0, 0); }
+  const tab = e.target.closest('[data-tab]'); if (tab) navigateTab(tab.dataset.tab);
 });
+window.addEventListener('popstate', e => restoreNavigation(e.state));
+let backSwipe = null;
+document.addEventListener('touchstart', e => {
+  const t = e.touches[0], state = history.state;
+  if (e.touches.length !== 1 || !t || t.clientX > 28 || !state || !state.budgetApp || !(Number(state.appDepth) > 0) || $('.modal.open')) {
+    backSwipe = null; return;
+  }
+  backSwipe = { x: t.clientX, y: t.clientY, claimed: false };
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!backSwipe || e.touches.length !== 1) return;
+  const t = e.touches[0], dx = t.clientX - backSwipe.x, dy = t.clientY - backSwipe.y;
+  if (Math.abs(dy) > 12 && Math.abs(dy) > dx) { backSwipe = null; return; }
+  if (dx > 12 && dx > Math.abs(dy) * 1.25) {
+    backSwipe.claimed = true;
+    if (e.cancelable) e.preventDefault();
+  }
+}, { passive: false });
+document.addEventListener('touchend', e => {
+  if (!backSwipe) return;
+  const t = e.changedTouches[0], dx = t ? t.clientX - backSwipe.x : 0, dy = t ? t.clientY - backSwipe.y : 0;
+  const goBack = backSwipe.claimed && dx >= 72 && dx > Math.abs(dy) * 1.35;
+  backSwipe = null;
+  if (goBack) history.back();
+}, { passive: true });
+document.addEventListener('touchcancel', () => { backSwipe = null; }, { passive: true });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { ui.q = e.target.value; const p = period(ui.off), q = ui.q.trim().toLowerCase(); let l = S.tx.filter(t => t.date >= p.s && t.date <= p.e); if (ui.fcat) l = l.filter(t => t.cat === ui.fcat); if (q) l = l.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q)); l.sort((a, b) => b.date.localeCompare(a.date)); $('#txlist').innerHTML = txList(l); }
 });
@@ -884,6 +940,7 @@ document.addEventListener('submit', async e => {
   save(); closeModal(); render();
 });
 
+history.replaceState(navigationState(), '');
 render();
 initCloud();
 })();
