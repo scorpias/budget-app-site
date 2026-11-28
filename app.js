@@ -148,13 +148,13 @@ const groupSum = (g, by) => r2(groupCats(g).reduce((a, c) => a + (by[c.id] || 0)
 const groupBudget = g => r2(groupCats(g).reduce((a, c) => a + (c.budget || 0), 0));
 
 /* ============ UI state ============ */
-const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), q: '', fcat: null, accountFilter: null, scrollByTab: {} };
+const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
 const app = $('#app');
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
 function navigationState() {
   return { budgetApp: true, appDepth: history.state && history.state.budgetApp ? Number(history.state.appDepth) || 0 : 0,
-    tab: ui.tab, off: ui.off, range: ui.range, q: ui.q, fcat: ui.fcat, accountFilter: ui.accountFilter, scroll: window.scrollY };
+    tab: ui.tab, off: ui.off, range: ui.range, q: ui.q, fcat: ui.fcat, accountFilter: ui.accountFilter, selectedAccount: ui.selectedAccount, scroll: window.scrollY };
 }
 function navigateTab(tab, options = {}) {
   if (tab === ui.tab) return;
@@ -162,6 +162,7 @@ function navigateTab(tab, options = {}) {
   if (history.state && history.state.budgetApp) history.replaceState(navigationState(), '');
   if (tab !== 'tx') { ui.fcat = null; ui.accountFilter = null; }
   else if (options.account === undefined) ui.accountFilter = null;
+  if (tab === 'accounts') ui.q = '';
   if (options.fcat !== undefined) ui.fcat = options.fcat;
   if (options.account !== undefined) ui.accountFilter = options.account;
   if (options.q !== undefined) ui.q = options.q;
@@ -177,7 +178,7 @@ function navigateTab(tab, options = {}) {
 function restoreNavigation(state) {
   if (!state || !state.budgetApp) return;
   ui.tab = state.tab || 'budget'; ui.off = Number(state.off) || 0;
-  ui.range = Number(state.range) || 6; ui.q = state.q || ''; ui.fcat = state.fcat || null; ui.accountFilter = state.accountFilter || null;
+  ui.range = Number(state.range) || 6; ui.q = state.q || ''; ui.fcat = state.fcat || null; ui.accountFilter = state.accountFilter || null; ui.selectedAccount = state.selectedAccount || null;
   ui.scrollByTab[ui.tab] = Number(state.scroll) || 0;
   render();
   requestAnimationFrame(() => window.scrollTo(0, Number(state.scroll) || 0));
@@ -275,8 +276,8 @@ function groupCard(g, t, p, isIncome, incLeft) {
   for (const c of groupCats(g)) {
     const a = t.by[c.id] || 0, b = c.budget || 0, o = !isIncome && b > 0 && a > b;
     rows += `<div class="cat"><button class="grow" style="text-align:left" data-action="cat-tx" data-id="${c.id}">
-      <div class="${a || b ? '' : 'mute'}">${esc(c.name)}</div>
-      ${b > 0 ? `<div class="bar"><i class="${o ? 'over' : ''}" style="width:${clamp(a / b, 0, 1) * 100}%"></i></div>` : ''}</button>
+      <div class="${a || b ? '' : 'mute'}"><span class="dot category-dot" style="background:${g.color}"></span>${esc(c.name)}</div>
+      ${b > 0 ? `<div class="bar"><i class="${o ? 'over' : ''}" style="--bar-color:${g.color};width:${clamp(a / b, 0, 1) * 100}%"></i></div>` : ''}</button>
       <div style="text-align:right">${b > 0 || a > 0 ? `<b class="num ${o ? 'neg' : ''}">${money(a)}</b>${b > 0 ? `<span class="mute small num"> / ${money(b)}</span>` : ''}` : `<span class="setbudget">Set budget</span>`}</div>
       <button class="edit" data-action="edit-budget" data-id="${c.id}" aria-label="Edit budget for ${esc(c.name)}">${pencil}</button></div>`;
   }
@@ -322,6 +323,28 @@ function txList(list) {
       <b class="num ${inc ? 'pos' : ''}">${inc ? '+' : '-'}${money(t.amount)}</b></button>`;
   }
   return `<div class="small mute" style="margin:0 4px">${list.length} transactions · net ${money(net, true)}</div>` + out + '</div>';
+}
+
+function accountsView() {
+  const names = [...new Set([...(S.accounts || []), ...S.tx.map(t => t.acct).filter(Boolean)])].sort();
+  if (!names.length) return `${pageBack()}<h1>Accounts</h1><div class="empty">Add an account in Settings to get started.</div>`;
+  const account = names.includes(ui.selectedAccount) ? ui.selectedAccount : names.find(a => S.tx.some(t => t.acct === a)) || names[0];
+  const p = period(ui.off), q = ui.q.trim().toLowerCase(), cfg = S.accountSettings[account] || {};
+  let list = S.tx.filter(t => t.acct === account && t.date >= p.s && t.date <= p.e);
+  if (q) list = list.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + String(t.amount)).toLowerCase().includes(q));
+  list.sort((a, b) => b.date.localeCompare(a.date) || (b.id > a.id ? 1 : -1));
+  const received = r2(list.filter(t => dirOf(t) === 'in').reduce((n, t) => n + t.amount, 0));
+  const spent = r2(list.filter(t => dirOf(t) !== 'in').reduce((n, t) => n + t.amount, 0));
+  const balance = accountBalance(account), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -balance), over = cfg.isDebt && limit > 0 && debt > limit;
+  const balanceCard = cfg.isDebt
+    ? `<div class="card account-balance-card"><div><div class="small mute">Current balance</div><div class="big num ${over ? 'neg' : ''}">${money(balance)}</div></div><div><div class="small mute">Allowed debt</div><div class="big num">${limit ? money(limit) : 'Not set'}</div>${over ? `<div class="small neg">${money(debt - limit)} over limit</div>` : ''}</div></div>`
+    : `<div class="card account-balance-card"><div><div class="small mute">Balance and debt limit</div><div>Not tracked for this account</div></div><button class="btn sm ghost" data-action="configure-account" data-index="${S.accounts.indexOf(account)}">Configure debt tracking</button></div>`;
+  return `${pageBack()}<h1>Accounts</h1>
+    <label for="account-select">Selected account</label><select id="account-select">${names.map(a => `<option value="${esc(a)}" ${a === account ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
+    ${periodPicker(p)}${balanceCard}
+    <div class="grid2"><div class="card"><div class="small mute">Received this period</div><div class="big num pos">${money(received)}</div></div><div class="card"><div class="small mute">Spent this period</div><div class="big num">${money(spent)}</div></div></div>
+    <h2>Account transactions</h2><input class="search" id="q" type="search" placeholder="Search this account" value="${esc(ui.q)}">
+    <div id="txlist">${txList(list)}</div>`;
 }
 
 function reportsView() {
@@ -415,7 +438,7 @@ function settingsView() {
   <div class="small mute" style="text-align:center">App version 10 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
-const views = { budget: budgetView, tx: txView, reports: reportsView, settings: settingsView };
+const views = { budget: budgetView, tx: txView, accounts: accountsView, reports: reportsView, settings: settingsView };
 function render() {
   app.innerHTML = views[ui.tab]();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
@@ -514,7 +537,7 @@ const actions = {
     <label for="allowed-debt">Allowed debt limit (R)</label><input id="allowed-debt" name="allowedDebt" type="number" min="0" step="0.01" value="${cfg.isDebt && Number(cfg.allowedDebt) ? Number(cfg.allowedDebt) : ''}" placeholder="e.g. 50000">
     <div class="small mute">Transactions dated after the opening balance date change the balance. Incoming payments move debt towards zero; outgoing purchases increase the debt.</div>
     <button class="btn" type="submit">Save account</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`); },
-  'view-account'(el) { navigateTab('tx', { account: el.dataset.account, q: '', fcat: null, resetScroll: true }); },
+  'view-account'(el) { ui.selectedAccount = el.dataset.account; navigateTab('accounts', { q: '', resetScroll: true }); },
   'sync-now'() { checkCloud(); },
   'sync-signout'() { if (cloudClient) cloudClient.auth.signOut(); },
   'use-cloud-copy'() { if (cloudConflict) applyCloudRow(cloudConflict); else if (pendingInitialCloud) applyCloudRow(pendingInitialCloud); },
@@ -910,9 +933,12 @@ document.addEventListener('touchend', e => {
 }, { passive: true });
 document.addEventListener('touchcancel', () => { backSwipe = null; }, { passive: true });
 document.addEventListener('input', e => {
-  if (e.target.id === 'q') { ui.q = e.target.value; const p = period(ui.off), q = ui.q.trim().toLowerCase(); let l = S.tx.filter(t => t.date >= p.s && t.date <= p.e); if (ui.accountFilter) l = l.filter(t => t.acct === ui.accountFilter); if (ui.fcat) l = l.filter(t => t.cat === ui.fcat); if (q) l = l.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q)); l.sort((a, b) => b.date.localeCompare(a.date)); $('#txlist').innerHTML = txList(l); }
+  if (e.target.id === 'q') { ui.q = e.target.value; const p = period(ui.off), q = ui.q.trim().toLowerCase(); let l = S.tx.filter(t => t.date >= p.s && t.date <= p.e); if (ui.tab === 'accounts') l = l.filter(t => t.acct === ui.selectedAccount); if (ui.accountFilter) l = l.filter(t => t.acct === ui.accountFilter); if (ui.fcat) l = l.filter(t => t.cat === ui.fcat); if (q) l = l.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q)); l.sort((a, b) => b.date.localeCompare(a.date)); $('#txlist').innerHTML = txList(l); }
 });
-document.addEventListener('change', e => { if (e.target.id === 'startDay') { S.settings.startDay = +e.target.value; ui.off = 0; save(); render(); } });
+document.addEventListener('change', e => {
+  if (e.target.id === 'startDay') { S.settings.startDay = +e.target.value; ui.off = 0; save(); render(); }
+  else if (e.target.id === 'account-select') { ui.selectedAccount = e.target.value; ui.q = ''; if (history.state && history.state.budgetApp) history.replaceState(navigationState(), ''); render(); }
+});
 document.addEventListener('submit', async e => {
   const f = e.target.closest('form[data-form]'); if (!f) return; e.preventDefault();
   const d = Object.fromEntries(new FormData(f)), id = f.dataset.id;
