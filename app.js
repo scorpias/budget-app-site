@@ -338,7 +338,7 @@ function accountsView() {
   const balance = accountBalance(account), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -balance), over = cfg.isDebt && limit > 0 && debt > limit;
   const balanceCard = cfg.isDebt
     ? `<div class="card account-balance-card"><div><div class="small mute">Current balance</div><div class="big num ${over ? 'neg' : ''}">${money(balance)}</div></div><div><div class="small mute">Allowed debt</div><div class="big num">${limit ? money(limit) : 'Not set'}</div>${over ? `<div class="small neg">${money(debt - limit)} over limit</div>` : ''}</div></div>`
-    : `<div class="card account-balance-card"><div><div class="small mute">Balance and debt limit</div><div>Not tracked for this account</div></div><button class="btn sm ghost" data-action="configure-account" data-index="${S.accounts.indexOf(account)}">Configure debt tracking</button></div>`;
+    : `<div class="card account-balance-card"><div><div class="small mute">Balance and debt limit</div><div>Not tracked for this account</div></div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Configure debt tracking</button></div>`;
   return `${pageBack()}<h1>Accounts</h1>
     <label for="account-select">Selected account</label><select id="account-select">${names.map(a => `<option value="${esc(a)}" ${a === account ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
     ${periodPicker(p)}${balanceCard}
@@ -529,7 +529,7 @@ const actions = {
   'add-normal-tx'() { txForm(); },
   'add-transfer'() { transferForm(); },
   'add-account'() { const name = prompt('New account name'); if (!name || !name.trim()) return; const n = name.trim().slice(0, 60); if (S.accounts.some(a => a.toLowerCase() === n.toLowerCase())) return alert('That account already exists.'); S.accounts.push(n); save(); render(); },
-  'configure-account'(el) { const i = +el.dataset.index, name = S.accounts[i]; if (!name) return; const cfg = S.accountSettings[name] || {}; openModal(`<h3>Configure account</h3><form data-form="account" data-name="${esc(name)}">
+  'configure-account'(el) { const i = +el.dataset.index, name = el.dataset.account || S.accounts[i]; if (!name) return; const cfg = S.accountSettings[name] || {}; openModal(`<h3>Configure account</h3><form data-form="account" data-name="${esc(name)}">
     <label for="account-name">Account name</label><input id="account-name" name="name" maxlength="60" required value="${esc(name)}">
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" name="isDebt" style="width:auto" ${cfg.isDebt ? 'checked' : ''}> Track this as a debt account</label>
     <label for="opening-balance">Opening balance (negative for debt)</label><input id="opening-balance" name="openingBalance" type="number" step="0.01" value="${cfg.isDebt ? Number(cfg.openingBalance) || 0 : ''}" placeholder="e.g. -25000">
@@ -967,8 +967,9 @@ document.addEventListener('submit', async e => {
     pendingImports = []; closeModal(); importMapped(entries); return;
   }
   if (f.dataset.form === 'account') {
-    const oldName = f.dataset.name, name = cleanAccount(d.name), index = S.accounts.indexOf(oldName);
-    if (index < 0 || !name) return alert('Enter an account name.');
+    const oldName = f.dataset.name, name = cleanAccount(d.name); let index = S.accounts.indexOf(oldName);
+    if (!name) return alert('Enter an account name.');
+    if (index < 0) { S.accounts.push(oldName); index = S.accounts.length - 1; }
     if (S.accounts.some((a, i) => i !== index && a.toLowerCase() === name.toLowerCase())) return alert('That account name already exists.');
     const isDebt = d.isDebt === 'on', openingBalance = d.openingBalance === '' ? 0 : r2(Number(d.openingBalance)), allowedDebt = d.allowedDebt === '' ? 0 : r2(Number(d.allowedDebt));
     if (!d.asOf) return alert('Choose the opening balance date.');
