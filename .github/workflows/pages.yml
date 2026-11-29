@@ -1,12 +1,8 @@
 name: Deploy Budget app
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      source_sha:
-        description: Development repository commit to publish (blank uses main)
-        required: false
-        type: string
-        default: main
 permissions:
   contents: read
   actions: read
@@ -23,14 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          repository: scorpias/Budget
-          ref: ${{ inputs.source_sha || 'main' }}
-          path: app-source
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: app-source
+          path: .
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Wait for Pages artifact indexing
         env:
