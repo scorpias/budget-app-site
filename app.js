@@ -182,7 +182,7 @@ const groupSum = (g, by) => r2(groupCats(g).reduce((a, c) => a + (by[c.id] || 0)
 const groupBudget = (g, p = period(ui.off)) => r2(groupCats(g).reduce((a, c) => a + budgetFor(c, p), 0));
 
 /* ============ UI state ============ */
-const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
+const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), openSubgroups: new Set(), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
 const app = $('#app');
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
@@ -356,7 +356,8 @@ function groupCard(g, t, p, isIncome, incLeft) {
   let rows = '';
   for (const c of groupCats(g)) {
     const a = t.by[c.id] || 0, b = budgetFor(c, p), o = !isIncome && b > 0 && a > b;
-    const subs = catSubgroups(c.id).map(s => {
+    const categorySubgroups = catSubgroups(c.id);
+    const subs = categorySubgroups.map(s => {
       const total = r2(S.tx.filter(x => x.date >= p.s && x.date <= p.e && x.subgroupId === s.id && x.cat === c.id).reduce((n, x) => n + (isRefund(x) ? -x.amount : x.amount), 0));
       return `<div class="subgroup-budget-row"><span>${esc(s.name)}</span><b class="num">${money(total)}</b></div>`;
     }).join('');
@@ -365,7 +366,10 @@ function groupCard(g, t, p, isIncome, incLeft) {
       ${b > 0 ? `<div class="bar"><i style="--bar-color:${g.color};width:${clamp(a / b, 0, 1) * 100}%"></i></div>` : ''}</button>
       <div style="text-align:right">${b > 0 || a > 0 ? `<b class="num">${money(a)}</b>${b > 0 ? `<span class="mute small num"> / ${money(b)}</span>` : ''}` : `<span class="setbudget">Set budget</span>`}</div>
       <button class="edit" data-action="edit-budget" data-id="${c.id}" aria-label="Edit budget for ${esc(c.name)}">${pencil}</button></div>`;
-    if (subs) rows += `<div class="subgroup-budget-list">${subs}</div>`;
+    if (subs) {
+      const expanded = ui.openSubgroups.has(c.id);
+      rows += `<button type="button" class="subgroup-toggle ${expanded ? 'expanded' : ''}" data-action="toggle-subgroups" data-id="${esc(c.id)}" aria-expanded="${expanded}" aria-controls="subgroups-${esc(c.id)}"><span class="subgroup-chevron" aria-hidden="true">⌄</span><span>Subcategories · ${categorySubgroups.length}</span></button><div id="subgroups-${esc(c.id)}" class="subgroup-budget-list ${expanded ? 'expanded' : ''}">${subs}</div>`;
+    }
   }
   return `<div class="card group ${open ? 'open' : ''}"><button class="head" data-action="toggle" data-id="${g.id}">
     <div class="mini">${ring(pct, g.color, 42, 5, over)}</div>
@@ -648,6 +652,12 @@ const actions = {
   close: closeModal,
   range(el) { ui.range = +el.dataset.n; render(); },
   toggle(el) { const id = el.dataset.id; ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); el.closest('.group').classList.toggle('open'); },
+  'toggle-subgroups'(el) {
+    const id = el.dataset.id, list = el.nextElementSibling, expanded = !ui.openSubgroups.has(id);
+    if (expanded) ui.openSubgroups.add(id); else ui.openSubgroups.delete(id);
+    el.setAttribute('aria-expanded', String(expanded)); el.classList.toggle('expanded', expanded);
+    if (list) list.classList.toggle('expanded', expanded);
+  },
   'add-tx'() { addMenu(); },
   'add-normal-tx'() { txForm(); },
   'add-transfer'() { transferForm(); },
