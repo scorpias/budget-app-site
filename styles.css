@@ -179,6 +179,9 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   .ring{width:94px;height:94px}
   .group-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
   .budget-group-layout{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"income transfers" "spending spending";column-gap:24px;row-gap:34px}
+  .transfer-section{display:flex;flex-direction:column}
+  .transfer-group{flex:1;display:flex;flex-direction:column}
+  .transfer-group>.body{flex:1}
   .budget-section h2{margin:0 0 13px}
   .income-groups{grid-template-columns:minmax(0,1fr)}
   .group>.head{padding:19px 20px}
