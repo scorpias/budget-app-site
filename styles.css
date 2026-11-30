@@ -176,6 +176,8 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   .grid2 .card{padding:22px}
   .ring{width:94px;height:94px}
   .group-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .spending-groups{display:block;columns:2;column-gap:16px}
+  .spending-groups>.group{display:inline-block;width:100%;margin:0 0 16px;break-inside:avoid;vertical-align:top}
   .budget-group-layout{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"income transfers" "spending spending";column-gap:24px;row-gap:34px}
   .budget-section h2{margin:0 0 13px}
   .income-groups{grid-template-columns:minmax(0,1fr)}
@@ -213,6 +215,7 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   #app{margin-left:220px;padding-left:32px;padding-right:32px}
   .nav{width:220px}
   .group-list{grid-template-columns:minmax(0,1fr)}
+  .spending-groups{display:grid;grid-template-columns:minmax(0,1fr)}
   .budget-group-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"income" "spending" "transfers";row-gap:26px}
 }
 @media (max-width:390px){.nav button{font-size:10px}.nav svg{width:23px;height:23px}.nav button span{letter-spacing:-.02em}}
