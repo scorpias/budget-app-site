@@ -182,7 +182,7 @@ const groupSum = (g, by) => r2(groupCats(g).reduce((a, c) => a + (by[c.id] || 0)
 const groupBudget = (g, p = period(ui.off)) => r2(groupCats(g).reduce((a, c) => a + budgetFor(c, p), 0));
 
 /* ============ UI state ============ */
-const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), openSubgroups: new Set(), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
+const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income', ...(window.matchMedia('(min-width:900px)').matches ? ['g_transfers'] : [])]), openSubgroups: new Set(), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
 const app = $('#app');
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
@@ -359,7 +359,8 @@ function groupCard(g, t, p, isIncome, incLeft) {
     const categorySubgroups = catSubgroups(c.id);
     const subs = categorySubgroups.map(s => {
       const total = r2(S.tx.filter(x => x.date >= p.s && x.date <= p.e && x.subgroupId === s.id && x.cat === c.id).reduce((n, x) => n + (isRefund(x) ? -x.amount : x.amount), 0));
-      return `<div class="subgroup-budget-row"><span>${esc(s.name)}</span><b class="num">${money(total)}</b></div>`;
+      const subgroupBudget = budgetFor(s, p);
+      return `<div class="subgroup-budget-row"><span class="subgroup-budget-name">${esc(s.name)}</span><span class="subgroup-budget-amount"><b class="num">${money(total)}</b><span class="mute small num"> / ${subgroupBudget > 0 ? money(subgroupBudget) : 'No budget'}</span></span><button class="icon-btn" data-action="edit-subgroup-budget" data-id="${esc(s.id)}" aria-label="Edit budget for ${esc(s.name)}">${pencil}</button></div>`;
     }).join('');
     rows += `<div class="cat"><button class="grow" style="text-align:left" data-action="cat-tx" data-id="${c.id}">
       <div class="${a || b ? '' : 'mute'}"><span class="dot category-dot" style="background:${g.color}"></span>${esc(c.name)}</div>
@@ -697,6 +698,21 @@ const actions = {
         <label><input type="radio" name="scope" value="all"> All periods</label>
       </fieldset>
       <div class="small mute" style="margin-top:6px">Use “Only this period” for a one-off change, such as a double debit.</div>
+      <button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
+  },
+  'edit-subgroup-budget'(el) {
+    const s = S.subgroups.find(x => x.id === el.dataset.id); if (!s) return;
+    const c = cat(s.catId), p = period(ui.off);
+    openModal(`<h3>${esc(s.name)} budget</h3><div class="small mute">Subcategory of ${esc(c ? c.name : 'category')}. Actual spending also counts towards the parent category.</div>
+      <form data-form="subgroup-budget" data-id="${esc(s.id)}"><label for="f-sub-b">Budget per period (R)</label>
+      <input id="f-sub-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${budgetFor(s, p) || ''}" placeholder="0.00">
+      <div class="small mute" style="margin-top:6px">Selected period: ${esc(p.label)}.</div>
+      <fieldset class="budget-scope"><legend>Apply this budget to</legend>
+        <label><input type="radio" name="scope" value="past"> Previous periods too (retrospective)</label>
+        <label><input type="radio" name="scope" value="period" checked> Only this period</label>
+        <label><input type="radio" name="scope" value="future"> This period and coming periods</label>
+        <label><input type="radio" name="scope" value="all"> All periods</label>
+      </fieldset>
       <button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
   },
   'add-group'() {
@@ -1206,7 +1222,12 @@ document.addEventListener('submit', async e => {
     const name = String(d.name || '').trim().slice(0, 40), c = cat(id);
     if (!name || !c) return;
     if (catSubgroups(c.id).some(s => s.name.toLowerCase() === name.toLowerCase())) return alert('That subgroup already exists in this category.');
-    S.subgroups.push({ id: 'sg_' + uid(), catId: c.id, name }); save(); actions['manage-subgroups']({ dataset: { id: c.id } }); return;
+    S.subgroups.push({ id: 'sg_' + uid(), catId: c.id, name, budget: 0 }); save(); actions['manage-subgroups']({ dataset: { id: c.id } }); return;
+  } else if (f.dataset.form === 'subgroup-budget') {
+    const amount = d.budget === '' ? 0 : Number(d.budget), s = S.subgroups.find(x => x.id === id);
+    if (!s) return alert('This subcategory no longer exists.');
+    if (!Number.isFinite(amount) || amount < 0) return alert('Enter a valid budget amount.');
+    setBudget(s, r2(amount), period(ui.off), d.scope || 'period');
   } else if (f.dataset.form === 'budget') {
     const amount = d.budget === '' ? 0 : Number(d.budget);
     if (!Number.isFinite(amount) || amount < 0) return alert('Enter a valid budget amount.');

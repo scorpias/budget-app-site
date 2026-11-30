@@ -89,7 +89,9 @@ h2{font-size:20px;margin:26px 0 10px}
 .subgroup-toggle.expanded .subgroup-chevron{transform:rotate(180deg)}
 .subgroup-budget-list{display:none;padding:4px 24px 8px 56px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--track) 28%,var(--card))}
 .subgroup-budget-list.expanded{display:block}
-.subgroup-budget-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:5px 0;color:var(--mute);font-size:13px}
+.subgroup-budget-row{display:flex;align-items:center;gap:8px;padding:5px 0;color:var(--mute);font-size:13px}
+.subgroup-budget-name{flex:1;min-width:0}
+.subgroup-budget-amount{display:flex;align-items:baseline;justify-content:flex-end;white-space:nowrap}
 .subgroup-budget-row b{color:var(--ink);font-size:13px;white-space:nowrap}
 .cat .edit{padding:6px;border-radius:8px;color:var(--mute)}
 .setbudget{color:var(--green-d);font-size:14px}
@@ -176,8 +178,6 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   .grid2 .card{padding:22px}
   .ring{width:94px;height:94px}
   .group-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-  .spending-groups{display:block;columns:2;column-gap:16px}
-  .spending-groups>.group{display:inline-block;width:100%;margin:0 0 16px;break-inside:avoid;vertical-align:top}
   .budget-group-layout{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"income transfers" "spending spending";column-gap:24px;row-gap:34px}
   .budget-section h2{margin:0 0 13px}
   .income-groups{grid-template-columns:minmax(0,1fr)}
@@ -215,7 +215,6 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   #app{margin-left:220px;padding-left:32px;padding-right:32px}
   .nav{width:220px}
   .group-list{grid-template-columns:minmax(0,1fr)}
-  .spending-groups{display:grid;grid-template-columns:minmax(0,1fr)}
   .budget-group-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"income" "spending" "transfers";row-gap:26px}
 }
 @media (max-width:390px){.nav button{font-size:10px}.nav svg{width:23px;height:23px}.nav button span{letter-spacing:-.02em}}
