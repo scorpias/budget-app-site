@@ -142,9 +142,36 @@ function totals(p) {
   return { by, income: r2(income), spent: r2(spent), saved: r2(saved) };
 }
 const groupCats = g => S.cats.filter(c => c.groupId === g.id);
-const budgetOf = type => r2(S.cats.filter(c => (grpOfCat(c.id) || {}).type === type).reduce((a, c) => a + (c.budget || 0), 0));
+function budgetFor(c, p = period(ui.off)) {
+  const perPeriod = c.budgetPeriods || {};
+  if (Object.prototype.hasOwnProperty.call(perPeriod, p.s)) return r2(Number(perPeriod[p.s]) || 0);
+  const changes = (Array.isArray(c.budgetSchedule) ? c.budgetSchedule : [])
+    .filter(x => x && typeof x.from === 'string' && x.from <= p.s && Number.isFinite(Number(x.amount)))
+    .sort((a, b) => a.from.localeCompare(b.from));
+  return r2(changes.length ? Number(changes[changes.length - 1].amount) : Number(c.budget) || 0);
+}
+function setBudget(c, amount, p, includePast, includeFuture) {
+  const changes = Array.isArray(c.budgetSchedule) ? c.budgetSchedule : [];
+  const overrides = c.budgetPeriods && typeof c.budgetPeriods === 'object' ? c.budgetPeriods : {};
+  if (includePast && includeFuture) {
+    c.budget = amount; delete c.budgetSchedule; delete c.budgetPeriods; return;
+  }
+  if (includePast) {
+    c.budget = amount;
+    c.budgetSchedule = changes.filter(x => x && typeof x.from === 'string' && x.from > p.s);
+    c.budgetPeriods = Object.fromEntries(Object.entries(overrides).filter(([start]) => start > p.s));
+  }
+  if (includeFuture) {
+    c.budgetSchedule = (includePast ? c.budgetSchedule : changes).filter(x => x && typeof x.from === 'string' && x.from < p.s);
+    c.budgetSchedule.push({ from: p.s, amount });
+    c.budgetPeriods = Object.fromEntries(Object.entries(includePast ? c.budgetPeriods : overrides).filter(([start]) => start < p.s));
+  } else if (!includePast) {
+    c.budgetPeriods = { ...overrides, [p.s]: amount };
+  }
+}
+const budgetOf = (type, p = period(ui.off)) => r2(S.cats.filter(c => (grpOfCat(c.id) || {}).type === type).reduce((a, c) => a + budgetFor(c, p), 0));
 const groupSum = (g, by) => r2(groupCats(g).reduce((a, c) => a + (by[c.id] || 0), 0));
-const groupBudget = g => r2(groupCats(g).reduce((a, c) => a + (c.budget || 0), 0));
+const groupBudget = (g, p = period(ui.off)) => r2(groupCats(g).reduce((a, c) => a + budgetFor(c, p), 0));
 
 /* ============ UI state ============ */
 const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income']), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
@@ -201,19 +228,19 @@ function pageBack() { return '<button class="page-back" type="button" data-actio
 
 function trendSVG(n) {
   const data = [];
-  for (let i = n - 1; i >= 0; i--) { const p = period(ui.off - i); data.push({ p, spent: totals(p).spent }); }
-  const budget = budgetOf('expense'), max = Math.max(budget, ...data.map(d => d.spent), 1);
+  for (let i = n - 1; i >= 0; i--) { const p = period(ui.off - i); data.push({ p, spent: totals(p).spent, budget: budgetOf('expense', p) }); }
+  const max = Math.max(...data.flatMap(d => [d.spent, d.budget]), 1);
   const W = 600, H = 190, top = 20, base = H - 24, bw = W / n * 0.52;
   let out = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Spending trend">`;
   data.forEach((d, i) => {
-    const cx = (i + 0.5) * W / n, x = cx - bw / 2, h = (base - top) * d.spent / max, hb = (base - top) * Math.max(budget, d.spent) / max;
-    const over = budget > 0 && d.spent > budget, last = i === n - 1;
+    const cx = (i + 0.5) * W / n, x = cx - bw / 2, h = (base - top) * d.spent / max, hb = (base - top) * Math.max(d.budget, d.spent) / max;
+    const over = d.budget > 0 && d.spent > d.budget, last = i === n - 1;
     out += `<rect x="${x}" y="${base - hb}" width="${bw}" height="${hb}" rx="6" fill="var(--track)"/>`;
     if (d.spent > 0) out += `<rect x="${x}" y="${base - h}" width="${bw}" height="${h}" rx="6" fill="${over ? 'var(--red)' : 'var(--green)'}"/>`;
+    if (d.budget > 0) { const y = base - (base - top) * d.budget / max; out += `<line x1="${i * W / n}" x2="${(i + 1) * W / n}" y1="${y}" y2="${y}" stroke="var(--mute)" stroke-dasharray="4 4" stroke-width="1"/>`; }
     if (n <= 6 && d.spent > 0) out += `<text x="${cx}" y="${base - hb - 5}" text-anchor="middle">${moneyShort(d.spent)}</text>`;
     out += `<text x="${cx}" y="${H - 6}" text-anchor="middle" ${last ? 'style="fill:var(--ink);font-weight:700"' : ''}>${d.p.tag}</text>`;
   });
-  if (budget > 0) { const y = base - (base - top) * budget / max; out += `<line x1="0" x2="${W}" y1="${y}" y2="${y}" stroke="var(--mute)" stroke-dasharray="4 4" stroke-width="1"/>`; }
   return out + '</svg>';
 }
 
@@ -240,7 +267,7 @@ function availableBreakdown() {
 }
 function budgetView() {
   const p = period(ui.off), t = totals(p), prev = totals(period(ui.off - 1));
-  const bSpend = budgetOf('expense'), bInc = budgetOf('income');
+  const bSpend = budgetOf('expense', p), bInc = budgetOf('income', p);
   const hasData = S.tx.length > 0;
   const pct = bSpend > 0 ? t.spent / bSpend : 0, pace = p.days ? p.elapsed / p.days : 0;
   const left = r2(bSpend - t.spent), perDay = left > 0 && p.left > 0 ? left / p.left : 0;
@@ -278,39 +305,49 @@ function budgetView() {
     <div class="seg">${[6, 12].map(n => `<button class="${ui.range === n ? 'on' : ''}" data-action="range" data-n="${n}">${n}M</button>`).join('')}</div></div>
     <div class="trend-chart">${trendSVG(ui.range)}</div><div class="small mute">Dashed line = monthly spending budget</div></div>`;
 
-  // Income
   const incG = S.groups.filter(g => g.type === 'income');
-  html += `<div class="income-transfer-layout"><section class="income-section"><h2>Income</h2><div class="group-list income-groups">`;
+  html += `<div class="budget-group-layout">
+    <section class="budget-section income-section"><h2>Income</h2><div class="group-list income-groups">`;
   for (const g of incG) html += groupCard(g, t, p, true, incLeft);
-  html += `</div></section>${transferSummary(p)}</div>`;
-  html += `<h2>Spending groups</h2>`;
-  html += `<div class="group-list spending-groups">`;
+  html += `</div></section>
+    <section class="budget-section transfer-section"><h2>Transfers</h2>${transferGroupCard(p)}</section>
+    <section class="budget-section spending-section"><h2>Spending groups</h2><div class="group-list spending-groups">`;
   for (const g of S.groups.filter(g => g.type === 'expense')) html += groupCard(g, t, p);
-  html += `</div>`;
+  html += `</div></section></div>`;
   const sg = S.groups.filter(g => g.type === 'savings');
   if (sg.length) { html += `<h2>Savings &amp; investments</h2><div class="group-list">`; for (const g of sg) html += groupCard(g, t, p); html += `</div>`; }
   return html;
 }
 
-function transferSummary(p) {
+function transferGroupCard(p) {
   const accountNames = [...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
   const transfers = S.tx.filter(x => x.date >= p.s && x.date <= p.e && typeOf(x.cat) === 'transfer');
+  const isIn = x => x.cat === 'c_transfers_in' || (cat(x.cat) || {}).name === 'Transfers in';
+  const isOut = x => x.cat === 'c_transfers_out' || (cat(x.cat) || {}).name === 'Transfers out';
+  const totalIn = r2(transfers.filter(isIn).reduce((n, x) => n + x.amount, 0));
+  const totalOut = r2(transfers.filter(isOut).reduce((n, x) => n + x.amount, 0));
+  const accountKey = x => x.acct || 'Unlinked account';
+  if (transfers.some(x => !x.acct)) accountNames.push('Unlinked account');
   const rows = accountNames.map(name => {
-    const received = r2(transfers.filter(x => x.acct === name && (cat(x.cat) || {}).name === 'Transfers in').reduce((n, x) => n + x.amount, 0));
-    const sent = r2(transfers.filter(x => x.acct === name && (cat(x.cat) || {}).name === 'Transfers out').reduce((n, x) => n + x.amount, 0));
+    const received = r2(transfers.filter(x => accountKey(x) === name && isIn(x)).reduce((n, x) => n + x.amount, 0));
+    const sent = r2(transfers.filter(x => accountKey(x) === name && isOut(x)).reduce((n, x) => n + x.amount, 0));
     return `<div class="transfer-row"><b>${esc(name)}</b><span><small>In</small><strong class="num">${money(received)}</strong></span><span><small>Out</small><strong class="num">${money(sent)}</strong></span></div>`;
   }).join('');
-  return `<section class="transfer-section"><h2>Transfers between accounts</h2><div class="card transfer-card"><div class="transfer-head"><span>Account</span><span>In</span><span>Out</span></div>${rows || '<div class="empty small">No accounts configured</div>'}</div></section>`;
+  const open = ui.open.has('g_transfers');
+  return `<div class="card group transfer-group ${open ? 'open' : ''}"><button class="head" type="button" data-action="toggle" data-id="g_transfers">
+    <div class="mini">${ring(0, '#9aa5ad', 42, 5)}</div><div class="grow"><div style="font-size:17px">Transfers</div>
+    <div class="transfer-totals"><span><small>In</small><b class="num">${money(totalIn)}</b></span><span><small>Out</small><b class="num">${money(totalOut)}</b></span></div></div>${chev}</button>
+    <div class="body"><div class="transfer-head"><span>Account</span><span>In</span><span>Out</span></div>${rows || '<div class="empty small">No transfers in this period</div>'}</div></div>`;
 }
 
 function groupCard(g, t, p, isIncome, incLeft) {
-  const sum = groupSum(g, t.by), bud = groupBudget(g), open = ui.open.has(g.id);
+  const sum = groupSum(g, t.by), bud = groupBudget(g, p), open = ui.open.has(g.id);
   const over = !isIncome && bud > 0 && sum > bud;
   const pct = bud > 0 ? sum / bud : 0;
   const sub = isIncome && bud > 0 ? `<div class="small mute">${incLeft > 0 ? money(incLeft) + ' still to receive' : 'Target reached'}</div>` : '';
   let rows = '';
   for (const c of groupCats(g)) {
-    const a = t.by[c.id] || 0, b = c.budget || 0, o = !isIncome && b > 0 && a > b;
+    const a = t.by[c.id] || 0, b = budgetFor(c, p), o = !isIncome && b > 0 && a > b;
     rows += `<div class="cat"><button class="grow" style="text-align:left" data-action="cat-tx" data-id="${c.id}">
       <div class="${a || b ? '' : 'mute'}"><span class="dot category-dot" style="background:${g.color}"></span>${esc(c.name)}</div>
       ${b > 0 ? `<div class="bar"><i class="${o ? 'over' : ''}" style="--bar-color:${g.color};width:${clamp(a / b, 0, 1) * 100}%"></i></div>` : ''}</button>
@@ -591,9 +628,15 @@ const actions = {
   'cancel-import-review'() { pendingImportReview = null; closeModal(); },
   'edit-budget'(el) {
     const c = cat(el.dataset.id);
+    const p = period(ui.off);
     openModal(`<h3>${esc(c.name)}</h3><form data-form="budget" data-id="${c.id}"><label for="f-b">Budget per period (R)</label>
-      <input id="f-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${c.budget || ''}" placeholder="0.00">
-      <div class="small mute" style="margin-top:6px">Applies to every budget period. Leave empty to clear.</div>
+      <input id="f-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${budgetFor(c, p) || ''}" placeholder="0.00">
+      <div class="small mute" style="margin-top:6px">Selected period: ${esc(p.label)}.</div>
+      <fieldset class="budget-scope"><legend>Apply this budget to</legend>
+        <label><input type="checkbox" name="includePast"> Previous periods too (retrospective)</label>
+        <label><input type="checkbox" name="includeFuture"> Coming periods too</label>
+      </fieldset>
+      <div class="small mute" style="margin-top:6px">Leave both unchecked to change only this period. Check both to apply it across all periods.</div>
       <button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
   },
   'add-group'() {
@@ -932,7 +975,7 @@ async function checkCloud() {
 }
 function localHasData() {
   const expectedCats = GROUP_DEFS.reduce((n, g) => n + g[4].length, 0);
-  return S.tx.length > 0 || S.cats.some(c => c.budget > 0) || S.settings.startDay !== 1 ||
+  return S.tx.length > 0 || S.cats.some(c => c.budget > 0 || Object.keys(c.budgetPeriods || {}).length > 0 || (c.budgetSchedule || []).length > 0) || S.settings.startDay !== 1 ||
     S.groups.length !== GROUP_DEFS.length || S.cats.length !== expectedCats || Object.keys(S.rules || {}).length > 0 ||
     Object.values(S.accountSettings || {}).some(a => a && (a.isDebt || Number(a.openingBalance) || Number(a.allowedDebt) || a.asOf)) ||
     JSON.stringify(S.accounts) !== JSON.stringify(DEFAULT_ACCOUNTS);
@@ -1077,7 +1120,11 @@ document.addEventListener('submit', async e => {
       if (sim.length) setTimeout(() => toast(`Also updated ${sim.length} similar transaction${sim.length === 1 ? '' : 's'}`), 0);
     } else S.tx.push({ id: uid(), amount, date: d.date, cat: d.cat, note, dir, ...(d.acct ? { acct: d.acct } : {}) });
     if (note) S.rules[norm(note)] = d.cat;
-  } else if (f.dataset.form === 'budget') { cat(id).budget = d.budget === '' ? 0 : Math.max(0, r2(parseFloat(d.budget) || 0)); }
+  } else if (f.dataset.form === 'budget') {
+    const amount = d.budget === '' ? 0 : Number(d.budget);
+    if (!Number.isFinite(amount) || amount < 0) return alert('Enter a valid budget amount.');
+    setBudget(cat(id), r2(amount), period(ui.off), d.includePast === 'on', d.includeFuture === 'on');
+  }
   else if (f.dataset.form === 'group') {
     const name = d.name.trim(); if (!name) return;
     if (id) grp(id).name = name; else { const pal = ['#f59e0b', '#06b6d4', '#ec4899', '#84cc16', '#f97316']; S.groups.push({ id: 'g_' + uid(), name, type: d.type, color: pal[S.groups.length % pal.length] }); }
