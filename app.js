@@ -103,8 +103,7 @@ const typeOf = id => (grpOfCat(id) || {}).type;
 const dirOf = t => t.dir || (typeOf(t.cat) === 'income' || (cat(t.cat) || {}).dir === 'in' ? 'in' : 'out');
 function accountBalance(name) {
   const cfg = S.accountSettings[name] || {}, since = cfg.asOf || '0000-00-00';
-  const movement = S.tx.filter(t => t.acct === name && t.date > since).reduce((sum, t) => sum + (dirOf(t) === 'in' ? t.amount : -t.amount), 0);
-  return r2((Number(cfg.openingBalance) || 0) + movement);
+  return BudgetCore.accountBalance(S.tx.filter(t => t.acct === name), { ...cfg, asOf: since }, dirOf);
 }
 // Money coming back into an expense category (e.g. a Takealot refund) reduces spending instead of counting as income.
 const isRefund = t => dirOf(t) === 'in' && typeOf(t.cat) === 'expense';
@@ -222,8 +221,7 @@ function trendSVG(n) {
 function accountAvailable(name) {
   const cfg = S.accountSettings[name];
   if (!cfg) return null;
-  const balance = accountBalance(name);
-  return r2(cfg.isDebt ? Math.max(0, (Number(cfg.allowedDebt) || 0) - Math.max(0, -balance)) : balance);
+  return BudgetCore.availableBalance(cfg.isDebt, accountBalance(name), cfg.allowedDebt);
 }
 function totalAvailable() {
   return r2(Object.keys(S.accountSettings).reduce((sum, name) => sum + (accountAvailable(name) || 0), 0));
@@ -282,13 +280,27 @@ function budgetView() {
 
   // Income
   const incG = S.groups.filter(g => g.type === 'income');
-  html += `<h2>Income</h2>`;
+  html += `<div class="income-transfer-layout"><section class="income-section"><h2>Income</h2><div class="group-list income-groups">`;
   for (const g of incG) html += groupCard(g, t, p, true, incLeft);
+  html += `</div></section>${transferSummary(p)}</div>`;
   html += `<h2>Spending groups</h2>`;
+  html += `<div class="group-list spending-groups">`;
   for (const g of S.groups.filter(g => g.type === 'expense')) html += groupCard(g, t, p);
+  html += `</div>`;
   const sg = S.groups.filter(g => g.type === 'savings');
-  if (sg.length) { html += `<h2>Savings &amp; investments</h2>`; for (const g of sg) html += groupCard(g, t, p); }
+  if (sg.length) { html += `<h2>Savings &amp; investments</h2><div class="group-list">`; for (const g of sg) html += groupCard(g, t, p); html += `</div>`; }
   return html;
+}
+
+function transferSummary(p) {
+  const accountNames = [...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
+  const transfers = S.tx.filter(x => x.date >= p.s && x.date <= p.e && typeOf(x.cat) === 'transfer');
+  const rows = accountNames.map(name => {
+    const received = r2(transfers.filter(x => x.acct === name && (cat(x.cat) || {}).name === 'Transfers in').reduce((n, x) => n + x.amount, 0));
+    const sent = r2(transfers.filter(x => x.acct === name && (cat(x.cat) || {}).name === 'Transfers out').reduce((n, x) => n + x.amount, 0));
+    return `<div class="transfer-row"><b>${esc(name)}</b><span><small>In</small><strong class="num">${money(received)}</strong></span><span><small>Out</small><strong class="num">${money(sent)}</strong></span></div>`;
+  }).join('');
+  return `<section class="transfer-section"><h2>Transfers between accounts</h2><div class="card transfer-card"><div class="transfer-head"><span>Account</span><span>In</span><span>Out</span></div>${rows || '<div class="empty small">No accounts configured</div>'}</div></section>`;
 }
 
 function groupCard(g, t, p, isIncome, incLeft) {
@@ -455,14 +467,14 @@ function settingsView() {
     <button class="btn ghost" data-action="add-account">Add account</button></div>
   <div class="card"><b>Categories</b><div class="small mute" style="margin-bottom:6px">Tap a group to rename it, add or remove categories.</div>${groups}
     <button class="btn ghost" data-action="add-group">Add group</button></div>
-  <div class="card"><b>Data</b><div class="small mute">Everything is stored only in this browser. Export a backup regularly: this data is personal information, so keep backups somewhere secure.</div>
+  <div class="card"><b>Data</b><div class="small mute">Everything is stored only in this browser. Export a backup regularly: this data is personal information, so keep backups somewhere secure. Clearing transactions, deleting all data or restoring a backup first downloads a safety copy.</div>
     <div class="btns"><button class="btn ghost" data-action="export-json">Backup (JSON)</button><button class="btn ghost" data-action="import-json">Restore</button></div>
     <div class="btns"><button class="btn ghost" data-action="export-csv">Export CSV</button><button class="btn ghost" data-action="import-csv">Import bank CSV</button></div>
     <button class="btn ghost" data-action="demo">Load sample data</button>
     <button class="btn danger" data-action="clear-transactions">Clear transactions and totals</button>
-    <div class="small mute">Keeps budgets, accounts, opening balances and debt limits. Export a backup first if you may need these transactions.</div>
+    <div class="small mute">Keeps budgets, accounts, opening balances and debt limits. A full JSON safety backup downloads first.</div>
     <button class="btn danger" data-action="wipe">Delete all data</button></div>
-  <div class="small mute" style="text-align:center">App version 13 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
+  <div class="small mute" style="text-align:center">App version 14 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
 const views = { budget: budgetView, tx: txView, accounts: accountsView, reports: reportsView, settings: settingsView };
@@ -562,9 +574,9 @@ const actions = {
     <label for="account-name">Account name</label><input id="account-name" name="name" maxlength="60" required value="${esc(name)}">
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" name="isDebt" style="width:auto" ${cfg.isDebt ? 'checked' : ''}> Track this as a debt account</label>
     <label for="opening-balance">${cfg.asOf ? 'Current balance' : 'Opening balance'} (negative for debt)</label><input id="opening-balance" name="openingBalance" type="number" step="0.01" value="${Number(cfg.openingBalance) || 0}" placeholder="e.g. -25000">
-    <label for="opening-date">Balance applies as at</label><input id="opening-date" name="asOf" type="date" value="${esc(cfg.asOf || iso(today()))}">
+    <label for="opening-date">Balance is as at end of</label><input id="opening-date" name="asOf" type="date" value="${esc(cfg.asOf || iso(today()))}">
     <label for="allowed-debt">Allowed debt limit (R)</label><input id="allowed-debt" name="allowedDebt" type="number" min="0" step="0.01" value="${cfg.isDebt && Number(cfg.allowedDebt) ? Number(cfg.allowedDebt) : ''}" placeholder="e.g. 50000">
-    <div class="small mute">Use this to set or reconcile today’s balance. Transactions after this date update it automatically. For debt accounts, keep the balance negative; the allowed debt limit is separate.</div>
+    <div class="small mute">This is the closing balance for the selected date. Transactions dated after it update the balance; transactions on that date are already included in this amount. For debt accounts, keep the balance negative; the allowed debt limit is separate.</div>
     <button class="btn" type="submit">Save account</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`); },
   'view-account'(el) { ui.selectedAccount = el.dataset.account; navigateTab('accounts', { q: '', resetScroll: true }); },
   'sync-now'() { checkCloud(); },
@@ -576,6 +588,7 @@ const actions = {
   'cat-tx'(el) { navigateTab('tx', { fcat: el.dataset.id, q: '', resetScroll: true }); },
   'clear-fcat'() { ui.fcat = null; render(); },
   'clear-account-filter'() { ui.accountFilter = null; render(); },
+  'cancel-import-review'() { pendingImportReview = null; closeModal(); },
   'edit-budget'(el) {
     const c = cat(el.dataset.id);
     openModal(`<h3>${esc(c.name)}</h3><form data-form="budget" data-id="${c.id}"><label for="f-b">Budget per period (R)</label>
@@ -615,14 +628,14 @@ const actions = {
     S.cats = S.cats.filter(c => c.groupId !== g.id); S.groups = S.groups.filter(x => x.id !== g.id); save(); closeModal(); render();
   },
   demo() { if (S.tx.length && !confirm('Add sample transactions to your existing data?')) return; demoData(); save(); ui.tab = 'budget'; ui.off = 0; closeModal(); render(); },
-  'clear-transactions'() { if (!S.tx.length) return toast('There are no transactions to clear'); if (confirm('Clear all transactions and transaction totals? Account balances, opening amounts, debt limits and budgets will be kept. This cannot be undone.')) { S.tx = []; save(); ui.off = 0; ui.q = ''; ui.fcat = null; ui.accountFilter = null; render(); toast('Transactions cleared; account settings preserved'); } },
-  wipe() { if (confirm('Delete ALL data in this browser? This cannot be undone. Make a backup first.') && confirm('Really delete everything?')) { S = defaults(); save(); ui.off = 0; render(); } },
+  'clear-transactions'() { if (!S.tx.length) return toast('There are no transactions to clear'); if (confirm('Clear all transactions and transaction totals? A JSON safety backup will download first. Account balances, opening amounts, debt limits and budgets will be kept.')) { download(`budget-safety-before-clear-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S.tx = []; save(); ui.off = 0; ui.q = ''; ui.fcat = null; ui.accountFilter = null; render(); toast('Safety backup downloaded; transactions cleared'); } },
+  wipe() { if (confirm('Delete ALL data in this browser? A JSON safety backup will download first.') && confirm('Really delete everything?')) { download(`budget-safety-before-delete-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S = defaults(); save(); ui.off = 0; render(); } },
   'export-json'() { download(`budget-backup-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); },
   'export-csv'() {
     const rows = [['Date', 'Type', 'Group', 'Category', 'Description', 'Amount']].concat(S.tx.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => { const c = cat(t.cat), g = c && grp(c.groupId); return [t.date, g ? g.type : '', g ? g.name : '', c ? c.name : '', t.note || '', t.amount.toFixed(2)]; }));
     download(`transactions-${iso(today())}.csv`, rows.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
   },
-  'import-json'() { pickFile('.json', txt => { try { const d = JSON.parse(txt); if (d.v !== 1 || !Array.isArray(d.tx) || !Array.isArray(d.cats) || !Array.isArray(d.groups)) throw 0; if (!confirm('Replace ALL current data with this backup?')) return; S = d; S.rules = S.rules || {}; ensureAccounts(S); if (!S.seeded) S.seeded = GROUP_DEFS.flatMap(g => g[4]).map(slug).filter(id => !ADDED.includes(id)); seedMissing(S); save(); render(); } catch (e) { alert('That file is not a valid backup.'); } }); },
+  'import-json'() { pickFile('.json', txt => { try { const d = JSON.parse(txt); if (!BudgetCore.validBackup(d)) throw 0; if (!confirm('Replace ALL current data with this backup? A JSON safety backup of the current data will download first.')) return; download(`budget-safety-before-restore-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S = d; S.rules = S.rules || {}; ensureAccounts(S); if (!S.seeded) S.seeded = GROUP_DEFS.flatMap(g => g[4]).map(slug).filter(id => !ADDED.includes(id)); seedMissing(S); save(); render(); } catch (e) { alert('That file is not a valid backup. It must contain valid transactions, categories and groups.'); } }); },
   'import-csv'() { pickFiles('.csv,text/csv', importFiles); },
 };
 
@@ -730,7 +743,7 @@ function parseStatement(text) {
   const items = []; let bad = 0, skipped = 0;
   const push = (date, raw, a) => {
     if (SKIP_ROW.test(raw.trim())) { skipped++; return; }
-    if (!date || !isFinite(a) || a === 0) { bad++; return; }
+    if (!BudgetCore.validIsoDate(date) || !isFinite(a) || a === 0) { bad++; return; }
     items.push({ date, raw: raw.trim(), amount: Math.abs(r2(a)), dir: a > 0 ? 'in' : 'out' });
   };
   const h = rows[0].map(x => x.trim().toLowerCase()), find = (...k) => h.findIndex(x => k.some(y => x.includes(y)));
@@ -752,24 +765,34 @@ function parseStatement(text) {
 /* Link the two sides of a transfer between your own accounts (e.g. cheque debit "A P O PAYMENT" <-> card credit
  * "A P O PAYMENT - THANK YOU"): same amount, different accounts, within 4 days. Linked pairs are excluded from totals. */
 const TRANSFERISH = /payment - thank you|a p o payment|nedcard|debicheck|internet banking trans|^g3 |^cc$|^cheque$|discbank|nedbank - |own account|transfer (to|from)/i;
-function pairTransfers() {
-  if (!cat('c_transfers_in') || !cat('c_transfers_out')) return 0;
-  const cand = S.tx.filter(t => !t.link && t.acct && TRANSFERISH.test(t.note || ''));
+function proposeTransferPairs(fresh) {
+  const freshIds = new Set(fresh.map(t => t.id));
+  const cand = [...S.tx, ...fresh].filter(t => !t.link && t.acct && TRANSFERISH.test(t.note || ''));
   const outs = cand.filter(t => dirOf(t) === 'out'), ins = cand.filter(t => dirOf(t) === 'in'), pairs = [];
   for (const o of outs) for (const i of ins) {
     if (o.acct === i.acct || o.amount !== i.amount) continue;
     const dd = Math.abs(parseIso(o.date) - parseIso(i.date)) / 864e5; if (dd <= 4) pairs.push([dd, o, i]);
   }
   pairs.sort((a, b) => a[0] - b[0]);
-  const used = new Set(); let n = 0;
+  const used = new Set(), proposals = [];
   for (const [, o, i] of pairs) {
-    if (used.has(o.id) || used.has(i.id)) continue; used.add(o.id); used.add(i.id);
+    if (used.has(o.id) || used.has(i.id) || (!freshIds.has(o.id) && !freshIds.has(i.id))) continue;
+    used.add(o.id); used.add(i.id); proposals.push({ outId: o.id, inId: i.id, dateGap: Math.abs(parseIso(o.date) - parseIso(i.date)) / 864e5 });
+  }
+  return proposals;
+}
+function pairTransfers(proposals) {
+  let n = 0;
+  for (const pair of proposals) {
+    const o = S.tx.find(t => t.id === pair.outId), i = S.tx.find(t => t.id === pair.inId);
+    if (!o || !i || o.link || i.link || o.acct === i.acct || o.amount !== i.amount || dirOf(o) !== 'out' || dirOf(i) !== 'in') continue;
     o.link = i.id; i.link = o.id; o.cat = 'c_transfers_out'; i.cat = 'c_transfers_in'; o.dir = 'out'; i.dir = 'in'; n++;
   }
   return n;
 }
 
 let pendingImports = [];
+let pendingImportReview = null;
 function importFiles(files) {
   const ready = [], errors = [];
   for (const file of files) {
@@ -791,29 +814,37 @@ function importFiles(files) {
     <button class="btn" type="submit">Continue import</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
 }
 function importMapped(entries) {
-  for (const entry of entries) {
-    if (entry.st.sourceKey) {
-      S.accountAliases[entry.st.sourceKey] = entry.account;
-      for (const t of S.tx) { const m = String(t.acct || '').match(/(\d{4})$/); if (m && m[1] === entry.st.sourceKey) t.acct = entry.account; }
-    }
-  }
   const key = (acct, date, amount, dir, note) => `${acct}|${date}|${amount}|${dir}|${String(note).toLowerCase()}`;
-  const have = new Map(); for (const t of S.tx) { const k = key(t.acct || '', t.date, t.amount, dirOf(t), t.note || ''); have.set(k, (have.get(k) || 0) + 1); }
+  const seen = new Map(); for (const t of S.tx) { const k = key(t.acct || '', t.date, t.amount, dirOf(t), t.note || ''); seen.set(k, (seen.get(k) || 0) + 1); }
   const fresh = [], lines = []; let dup = 0, skipped = 0;
   for (const { name, st, account } of entries) {
-    let n = 0; skipped += st.skipped + st.bad;
+    let n = 0; skipped += st.skipped + st.bad; const fileCounts = new Map();
     for (const it of st.items) {
-      const note = cleanNote(it.raw), k = key(account, it.date, it.amount, it.dir, note), c = have.get(k) || 0;
-      if (c > 0) { have.set(k, c - 1); dup++; continue; }
+      const note = cleanNote(it.raw), k = key(account, it.date, it.amount, it.dir, note), occurrence = (fileCounts.get(k) || 0) + 1;
+      fileCounts.set(k, occurrence);
+      if (occurrence <= (seen.get(k) || 0)) { dup++; continue; }
       fresh.push({ id: uid(), date: it.date, amount: it.amount, dir: it.dir, acct: account, ...(st.sourceKey ? { sourceKey: st.sourceKey } : {}), cat: suggestCat(it.raw, it.dir === 'in'), note }); n++;
     }
+    for (const [k, count] of fileCounts) seen.set(k, Math.max(seen.get(k) || 0, count));
     lines.push(`${account} (${name.replace(/\d{5,}/g, n => `••${n.slice(-4)}`)}): ${n} new`);
   }
   if (!fresh.length) return alert(`Nothing to import.\n${lines.join('\n')}\n${dup} already imported.`);
-  const review = fresh.filter(t => t.cat === 'c_uncategorised' || t.cat === 'c_other_income').length;
-  if (!confirm(`Import ${fresh.length} transactions?\n\n${lines.join('\n')}\n\n${fresh.length - review} auto-categorised, ${review} for you to review (Uncategorised / Other income).\n${dup} duplicates and ${skipped} non-transaction rows skipped.\nTransfers between your own accounts are linked automatically.`)) return;
+  const proposals = proposeTransferPairs(fresh);
+  pendingImportReview = { entries, fresh, lines, dup, skipped, proposals };
+  const catChoices = S.groups.map(g => `<optgroup label="${esc(g.name)}">${groupCats(g).map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+  const rows = fresh.map((t, i) => `<div class="import-review-row"><div><b>${esc(t.date)} · ${money(t.amount)}</b><div class="small mute">${esc(t.acct)} · ${esc(t.note || 'No description')}</div></div><select name="category_${i}" aria-label="Category for ${esc(t.note || t.date)}">${catChoices.replace(`value="${esc(t.cat)}"`, `value="${esc(t.cat)}" selected`)}</select></div>`).join('');
+  const links = proposals.length ? `<h3>Possible transfers</h3><div class="small mute">Review the proposed matches. Only selected pairs will be linked and excluded from income and spending.</div>${proposals.map((p, i) => { const o = [...S.tx, ...fresh].find(t => t.id === p.outId), inc = [...S.tx, ...fresh].find(t => t.id === p.inId); return `<label class="import-link-row"><input type="checkbox" name="link_${i}" checked><span><b>${money(o.amount)}</b> · ${esc(o.acct)} → ${esc(inc.acct)}<span class="small mute">${esc(o.date)} / ${esc(inc.date)} · ${esc(o.note || '')} / ${esc(inc.note || '')}</span></span></label>`; }).join('')}` : '<div class="small mute">No likely transfer pairs found.</div>';
+  openModal(`<h3>Review statement import</h3><div class="small mute">${fresh.length} new · ${dup} duplicates · ${skipped} non-transaction rows skipped. Check the categories and transfer suggestions before importing.</div><form data-form="import-review"><div class="import-review-list">${rows}</div>${links}<button class="btn" type="submit">Import ${fresh.length} transactions</button><button class="btn ghost" type="button" data-action="cancel-import-review">Cancel</button></form>`);
+}
+function finishImport(review, categories, approved) {
+  const fresh = review.fresh.map((t, i) => ({ ...t, cat: categories[`category_${i}`] }));
+  if (fresh.some(t => !cat(t.cat))) return alert('Choose a valid category for every transaction.');
+  for (const entry of review.entries) if (entry.st.sourceKey) {
+    S.accountAliases[entry.st.sourceKey] = entry.account;
+    for (const t of S.tx) { const m = String(t.acct || '').match(/(\d{4})$/); if (m && m[1] === entry.st.sourceKey) t.acct = entry.account; }
+  }
   S.tx.push(...fresh);
-  const linked = pairTransfers();
+  const linked = pairTransfers(approved);
   save(); ui.tab = 'budget'; ui.off = 0; ui.fcat = null; render();
   alert(`Imported ${fresh.length} transactions. Linked ${linked} transfer pair${linked === 1 ? '' : 's'} between your accounts (excluded from income and spending).`);
 }
@@ -996,13 +1027,19 @@ document.addEventListener('submit', async e => {
     if (entries.some(x => !x.account)) return alert('Choose an account for every statement.');
     pendingImports = []; closeModal(); importMapped(entries); return;
   }
+  if (f.dataset.form === 'import-review') {
+    if (!pendingImportReview) return alert('Please choose the statement files again.');
+    const review = pendingImportReview, categories = Object.fromEntries(new FormData(f));
+    const approved = review.proposals.filter((_, i) => f.elements[`link_${i}`].checked);
+    pendingImportReview = null; finishImport(review, categories, approved); closeModal(); return;
+  }
   if (f.dataset.form === 'account') {
     const oldName = f.dataset.name, name = cleanAccount(d.name); let index = S.accounts.indexOf(oldName);
     if (!name) return alert('Enter an account name.');
     if (index < 0) { S.accounts.push(oldName); index = S.accounts.length - 1; }
     if (S.accounts.some((a, i) => i !== index && a.toLowerCase() === name.toLowerCase())) return alert('That account name already exists.');
     const isDebt = d.isDebt === 'on', openingBalance = d.openingBalance === '' ? 0 : r2(Number(d.openingBalance)), allowedDebt = d.allowedDebt === '' ? 0 : r2(Number(d.allowedDebt));
-    if (!d.asOf) return alert('Choose the opening balance date.');
+    if (!BudgetCore.validIsoDate(d.asOf)) return alert('Choose a valid balance date.');
     if (isDebt && openingBalance > 0) return alert('Enter debt as a negative opening balance, for example -25000.');
     if (allowedDebt < 0 || !Number.isFinite(openingBalance) || !Number.isFinite(allowedDebt)) return alert('Enter valid amounts.');
     S.accounts[index] = name;
