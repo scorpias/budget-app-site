@@ -75,6 +75,8 @@ h2{font-size:20px;margin:26px 0 10px}
 .budget-scope legend{padding:0 6px;font-size:13px;font-weight:600;color:var(--ink)}
 .budget-scope label{display:flex;align-items:flex-start;gap:9px;margin:9px 0 0;color:var(--ink);font-size:14px;line-height:1.35}
 .budget-scope input{flex:none;width:auto;margin:2px 0 0}
+.budget-scope label{padding:5px 2px}
+.budget-scope input[type=radio]{accent-color:var(--green-d);width:18px;height:18px}
 .group>.head{display:flex;align-items:center;gap:14px;padding:16px 18px;width:100%;text-align:left}
 .group .chev{transition:transform .15s;color:var(--mute)}
 .group.open .chev{transform:rotate(180deg)}
@@ -109,6 +111,8 @@ svg text{fill:var(--mute);font-size:11px}
 .nav{position:fixed;left:0;right:0;bottom:0;height:calc(var(--nav-h) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);display:flex;justify-content:center;background:var(--card);border-top:1px solid var(--line);z-index:5}
 .nav button{flex:1;max-width:160px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--mute);font-size:12px}
 .nav button.on{color:var(--ink);font-weight:700}
+.nav button{min-width:0;gap:3px;font-size:11px}
+.nav button span{white-space:normal;text-align:center;line-height:1.05}
 .nav svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .fab{position:fixed;right:max(18px,calc(50% - 302px));bottom:calc(var(--nav-h) + 18px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;background:var(--green);color:#fff;font-size:32px;line-height:1;box-shadow:0 6px 16px rgba(0,195,137,.4);z-index:6}
 /* modal */
@@ -125,9 +129,22 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
 .btn.sm{width:auto;margin:0;padding:8px 14px;font-size:14px}
 .empty{text-align:center;padding:30px 10px;color:var(--mute)}
 .list-btn{display:flex;justify-content:space-between;width:100%;padding:14px 0;border-bottom:1px solid var(--line);text-align:left}
+.category-manage-row{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
+.category-manage-row>span{display:flex;flex-wrap:wrap;gap:2px 8px}
 .account-setting{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
 .account-setting:last-of-type{border-bottom:0}
 .account-balance-card{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.selected-account-card{padding:14px 16px 16px;margin:8px 0 14px;background:var(--card);border:2px solid color-mix(in srgb,var(--green) 38%,var(--line));border-radius:18px;box-shadow:0 4px 14px rgba(25,45,48,.055)}
+.selected-account-card label{margin:0 0 6px;color:var(--green-d);font-size:14px;font-weight:700;letter-spacing:.01em}
+.selected-account-card select{min-height:56px;padding:12px 16px;background:var(--bg);border:1px solid var(--line);font-size:20px;font-weight:700;color:var(--ink)}
+.debit-order-list{padding:8px 18px}
+.debit-order-row{display:flex;align-items:center;gap:10px;padding:15px 0;border-bottom:1px solid var(--line)}
+.debit-order-row:last-child{border-bottom:0}
+.debit-order-detail{display:flex;flex-direction:column;align-items:flex-end;gap:2px;white-space:nowrap}
+.icon-btn{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;color:var(--mute)}
+.icon-btn:hover{background:var(--track)}
+.icon-btn svg{width:18px;height:18px}
+.icon-btn.neg{font-size:24px}
 .available-card{display:flex;flex-direction:column;align-items:flex-start;width:100%;text-align:left;cursor:pointer}
 .available-card:active,.available-row:active{background:var(--track)}
 .available-rows{margin-top:14px}
@@ -191,6 +208,7 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   .group-list{grid-template-columns:minmax(0,1fr)}
   .budget-group-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"income" "spending" "transfers";row-gap:26px}
 }
+@media (max-width:390px){.nav button{font-size:10px}.nav svg{width:23px;height:23px}.nav button span{letter-spacing:-.02em}}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;transition:none!important}
 }

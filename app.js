@@ -57,8 +57,13 @@ function ensureAccounts(st) {
   }
   return st;
 }
+function ensureAppCollections(st) {
+  if (!Array.isArray(st.subgroups)) st.subgroups = [];
+  if (!Array.isArray(st.debitOrders)) st.debitOrders = [];
+  return st;
+}
 function defaults() {
-  return ensureAccounts(seedMissing({ v: 1, settings: { startDay: 1 }, groups: [], cats: [], tx: [], rules: {}, seeded: [] }));
+  return ensureAppCollections(ensureAccounts(seedMissing({ v: 1, settings: { startDay: 1 }, groups: [], cats: [], tx: [], rules: {}, seeded: [], subgroups: [], debitOrders: [] })));
 }
 let S = load();
 function load() {
@@ -66,7 +71,7 @@ function load() {
     const r = JSON.parse(localStorage.getItem(KEY));
     if (r && r.v === 1) {
       if (!r.seeded) r.seeded = GROUP_DEFS.flatMap(g => g[4]).map(slug).filter(id => !ADDED.includes(id));
-      return ensureAccounts(seedMissing(r));
+      return ensureAppCollections(ensureAccounts(seedMissing(r)));
     }
   } catch (e) {}
   return defaults();
@@ -142,6 +147,7 @@ function totals(p) {
   return { by, income: r2(income), spent: r2(spent), saved: r2(saved) };
 }
 const groupCats = g => S.cats.filter(c => c.groupId === g.id);
+const catSubgroups = id => S.subgroups.filter(s => s.catId === id);
 function budgetFor(c, p = period(ui.off)) {
   const perPeriod = c.budgetPeriods || {};
   if (Object.prototype.hasOwnProperty.call(perPeriod, p.s)) return r2(Number(perPeriod[p.s]) || 0);
@@ -150,22 +156,22 @@ function budgetFor(c, p = period(ui.off)) {
     .sort((a, b) => a.from.localeCompare(b.from));
   return r2(changes.length ? Number(changes[changes.length - 1].amount) : Number(c.budget) || 0);
 }
-function setBudget(c, amount, p, includePast, includeFuture) {
+function setBudget(c, amount, p, scope) {
   const changes = Array.isArray(c.budgetSchedule) ? c.budgetSchedule : [];
   const overrides = c.budgetPeriods && typeof c.budgetPeriods === 'object' ? c.budgetPeriods : {};
-  if (includePast && includeFuture) {
+  if (scope === 'all') {
     c.budget = amount; delete c.budgetSchedule; delete c.budgetPeriods; return;
   }
-  if (includePast) {
+  if (scope === 'past') {
     c.budget = amount;
     c.budgetSchedule = changes.filter(x => x && typeof x.from === 'string' && x.from > p.s);
     c.budgetPeriods = Object.fromEntries(Object.entries(overrides).filter(([start]) => start > p.s));
   }
-  if (includeFuture) {
-    c.budgetSchedule = (includePast ? c.budgetSchedule : changes).filter(x => x && typeof x.from === 'string' && x.from < p.s);
+  if (scope === 'future') {
+    c.budgetSchedule = changes.filter(x => x && typeof x.from === 'string' && x.from < p.s);
     c.budgetSchedule.push({ from: p.s, amount });
-    c.budgetPeriods = Object.fromEntries(Object.entries(includePast ? c.budgetPeriods : overrides).filter(([start]) => start < p.s));
-  } else if (!includePast) {
+    c.budgetPeriods = Object.fromEntries(Object.entries(overrides).filter(([start]) => start < p.s));
+  } else if (scope === 'period') {
     c.budgetPeriods = { ...overrides, [p.s]: amount };
   }
 }
@@ -390,7 +396,8 @@ function txList(list) {
   for (const t of list) {
     if (t.date !== lastDay) { if (open) out += '</div>'; const d = parseIso(t.date); out += `<div class="day">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${dLong(d)}</div><div>`; lastDay = t.date; open = true; }
     const c = cat(t.cat), g = c && grp(c.groupId), inc = dirOf(t) === 'in', other = t.link && S.tx.find(x => x.id === t.link);
-    const sub = [c ? c.name : 'Uncategorised', other ? '⇄ ' + (other.acct || 'linked') : t.acct].filter(Boolean).join(' · ');
+    const subgroup = S.subgroups.find(s => s.id === t.subgroupId && s.catId === t.cat);
+    const sub = [c ? c.name : 'Uncategorised', subgroup && subgroup.name, other ? '⇄ ' + (other.acct || 'linked') : t.acct].filter(Boolean).join(' · ');
     out += `<button class="tx" data-action="edit-tx" data-id="${t.id}"><span class="dot" style="background:${g ? g.color : '#999'}"></span>
       <span class="grow"><div>${esc(t.note || (c ? c.name : 'Uncategorised'))}</div><div class="small mute">${esc(sub)}</div></span>
       <b class="num ${inc ? 'pos' : ''}">${inc ? '+' : '-'}${money(t.amount)}</b></button>`;
@@ -414,11 +421,22 @@ function accountsView() {
     ? `<div class="card account-balance-card"><div><div class="small mute">Available Balance</div><div class="big num pos">${money(accountAvailable)}</div></div><div><div class="small mute">Current balance</div><div class="big num ${over ? 'neg' : ''}">${money(balance)}</div></div><div><div class="small mute">Allowed debt</div><div class="big num">${limit ? money(limit) : 'Not set'}</div>${over ? `<div class="small neg">${money(debt - limit)} over limit</div>` : ''}</div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Adjust balance</button></div>`
     : `<div class="card account-balance-card"><div><div class="small mute">Available Balance</div><div class="big num ${accountAvailable < 0 ? 'neg' : 'pos'}">${money(accountAvailable)}</div></div><div><div class="small mute">Current cash balance</div><div class="big num ${balance < 0 ? 'neg' : ''}">${money(balance)}</div></div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Set or adjust balance</button></div>`;
   return `${pageBack()}<h1>Accounts</h1>
-    <label for="account-select">Selected account</label><select id="account-select">${names.map(a => `<option value="${esc(a)}" ${a === account ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
+    <div class="selected-account-card"><label for="account-select">Selected account</label><select id="account-select">${names.map(a => `<option value="${esc(a)}" ${a === account ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
     ${periodPicker(p)}${balanceCard}
     <div class="grid2"><div class="card"><div class="small mute">Received this period</div><div class="big num pos">${money(received)}</div></div><div class="card"><div class="small mute">Spent this period</div><div class="big num">${money(spent)}</div></div></div>
     <h2>Account transactions</h2><input class="search" id="q" type="search" placeholder="Search this account" value="${esc(ui.q)}">
     <div id="txlist">${txList(list)}</div>`;
+}
+
+function debitOrdersView() {
+  const orders = S.debitOrders.slice().sort((a, b) => Number(a.day) - Number(b.day) || a.name.localeCompare(b.name));
+  const rows = orders.map(o => {
+    const c = cat(o.cat), sub = S.subgroups.find(s => s.id === o.subgroupId);
+    return `<div class="debit-order-row"><div class="grow"><b>${esc(o.name)}</b><div class="small mute">${esc(c ? c.name : 'Category missing')}${sub ? ` · ${esc(sub.name)}` : ''} · ${esc(o.acct || 'Account not set')}</div></div><div class="debit-order-detail"><span class="small mute">Day ${Number(o.day)}</span><b class="num">${money(o.amount)}</b></div><button class="icon-btn" data-action="edit-debit-order" data-id="${esc(o.id)}" aria-label="Edit ${esc(o.name)}">${pencil}</button><button class="icon-btn neg" data-action="delete-debit-order" data-id="${esc(o.id)}" aria-label="Delete ${esc(o.name)}">×</button></div>`;
+  }).join('');
+  return `${pageBack()}<div class="row between"><h1>Debit Order</h1><button class="btn sm" data-action="add-debit-order">Add</button></div>
+    <div class="small mute" style="margin:-8px 0 14px">Track monthly debit orders and link them to a budget category. Day 29–31 runs on the last day of shorter months.</div>
+    <div class="card debit-order-list">${rows || '<div class="empty">No debit orders yet. Add one to track its run date and budget category.</div>'}</div>`;
 }
 
 function reportsView() {
@@ -514,11 +532,11 @@ function settingsView() {
   <div class="small mute" style="text-align:center">App version 14 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
-const views = { budget: budgetView, tx: txView, accounts: accountsView, reports: reportsView, settings: settingsView };
+const views = { budget: budgetView, tx: txView, accounts: accountsView, 'debit-orders': debitOrdersView, reports: reportsView, settings: settingsView };
 function render() {
   app.innerHTML = views[ui.tab]();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
-  $('#fab').style.display = ui.tab === 'settings' ? 'none' : '';
+  $('#fab').style.display = ['settings', 'debit-orders'].includes(ui.tab) ? 'none' : '';
 }
 
 /* ============ Modal ============ */
@@ -531,6 +549,24 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal()
 function catOptions(type, sel) {
   return S.groups.filter(g => (type === 'income') === (g.type === 'income')).map(g =>
     `<optgroup label="${esc(g.name)}">${groupCats(g).map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+}
+function subgroupOptions(catId, selected) {
+  return `<option value="">No subgroup</option>${catSubgroups(catId).map(s => `<option value="${esc(s.id)}" ${s.id === selected ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}`;
+}
+function debitOrderForm(id) {
+  const o = id ? S.debitOrders.find(x => x.id === id) : null;
+  const cats = S.cats.filter(c => typeOf(c.id) === 'expense');
+  const selectedCat = o && cat(o.cat) ? o.cat : cats[0]?.id || '';
+  const accounts = [...new Set([...(S.accounts || []), ...S.tx.map(t => t.acct).filter(Boolean)])].sort();
+  openModal(`<h3>${o ? 'Edit' : 'Add'} debit order</h3><form data-form="debit-order" data-id="${o ? esc(o.id) : ''}">
+    <label for="do-name">Name</label><input id="do-name" name="name" required maxlength="60" value="${esc(o ? o.name : '')}" placeholder="e.g. Fibre">
+    <label for="do-day">Monthly run day</label><input id="do-day" name="day" type="number" min="1" max="31" step="1" required value="${o ? Number(o.day) : ''}" placeholder="1–31">
+    <label for="do-amount">Amount (R)</label><input id="do-amount" name="amount" type="number" min="0.01" step="0.01" required value="${o ? Number(o.amount) : ''}">
+    <label for="do-account">Account (optional)</label><select id="do-account" name="acct"><option value="">Not set</option>${accounts.map(a => `<option value="${esc(a)}" ${o && o.acct === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
+    <label for="do-cat">Budget category</label><select id="do-cat" name="cat" required>${cats.map(c => `<option value="${esc(c.id)}" ${c.id === selectedCat ? 'selected' : ''}>${esc(grp(c.groupId)?.name || '')} · ${esc(c.name)}</option>`).join('')}</select>
+    <label for="do-subgroup">Subgroup (optional)</label><select id="do-subgroup" name="subgroupId">${subgroupOptions(selectedCat, o && o.subgroupId)}</select>
+    <button class="btn" type="submit">${o ? 'Save changes' : 'Add debit order'}</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
+  $('#do-cat').addEventListener('change', e => { $('#do-subgroup').innerHTML = subgroupOptions(e.target.value, null); });
 }
 function simBox(t) {
   if (!t) return '';
@@ -550,6 +586,7 @@ function txForm(id) {
     <label for="f-date">Date</label><input id="f-date" name="date" type="date" required value="${t ? t.date : defDate}">
     <label for="f-acct">Account (optional)</label><select id="f-acct" name="acct">${accountOpts}</select><div class="small mute">Link this transaction to an account to update its balance.</div>
     <label for="f-cat">Category</label><select id="f-cat" name="cat">${catOptions(type, t ? t.cat : null)}</select>
+    <label for="f-subgroup">Subgroup (optional)</label><select id="f-subgroup" name="subgroupId">${subgroupOptions(t ? t.cat : '', t && t.subgroupId)}</select>
     <label for="f-note">Description</label><input id="f-note" name="note" type="text" maxlength="120" value="${esc(t ? t.note : '')}">
     ${simBox(t)}
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px;margin-top:14px"><input type="checkbox" name="refund" style="width:auto" ${t && isRefund(t) ? 'checked' : ''}> Refund / money back (reduces spending)</label>
@@ -560,7 +597,8 @@ function txForm(id) {
 }
 function styleSeg() {
   const apply = () => modal.querySelectorAll('.segb').forEach(s => { const on = s.previousElementSibling.checked; s.style.cssText = `display:block;text-align:center;padding:8px;border-radius:99px;cursor:pointer;color:${on ? 'var(--ink)' : 'var(--mute)'};background:${on ? 'var(--card)' : 'transparent'};box-shadow:${on ? '0 1px 2px rgba(0,0,0,.12)' : 'none'}`; });
-  apply(); modal.querySelectorAll('input[name=type]').forEach(r => r.addEventListener('change', () => { apply(); $('#f-cat').innerHTML = catOptions(r.value, null); }));
+  apply(); modal.querySelectorAll('input[name=type]').forEach(r => r.addEventListener('change', () => { apply(); $('#f-cat').innerHTML = catOptions(r.value, null); $('#f-subgroup').innerHTML = subgroupOptions('', null); }));
+  $('#f-cat').addEventListener('change', e => { $('#f-subgroup').innerHTML = subgroupOptions(e.target.value, null); });
 }
 
 function addMenu() {
@@ -616,6 +654,9 @@ const actions = {
     <div class="small mute">This is the closing balance for the selected date. Transactions dated after it update the balance; transactions on that date are already included in this amount. For debt accounts, keep the balance negative; the allowed debt limit is separate.</div>
     <button class="btn" type="submit">Save account</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`); },
   'view-account'(el) { ui.selectedAccount = el.dataset.account; navigateTab('accounts', { q: '', resetScroll: true }); },
+  'add-debit-order'() { debitOrderForm(); },
+  'edit-debit-order'(el) { debitOrderForm(el.dataset.id); },
+  'delete-debit-order'(el) { const o = S.debitOrders.find(x => x.id === el.dataset.id); if (o && confirm(`Delete debit order “${o.name}”?`)) { S.debitOrders = S.debitOrders.filter(x => x.id !== o.id); save(); render(); } },
   'sync-now'() { checkCloud(); },
   'sync-signout'() { if (cloudClient) cloudClient.auth.signOut(); },
   'use-cloud-copy'() { if (cloudConflict) applyCloudRow(cloudConflict); else if (pendingInitialCloud) applyCloudRow(pendingInitialCloud); },
@@ -633,10 +674,12 @@ const actions = {
       <input id="f-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${budgetFor(c, p) || ''}" placeholder="0.00">
       <div class="small mute" style="margin-top:6px">Selected period: ${esc(p.label)}.</div>
       <fieldset class="budget-scope"><legend>Apply this budget to</legend>
-        <label><input type="checkbox" name="includePast"> Previous periods too (retrospective)</label>
-        <label><input type="checkbox" name="includeFuture"> Coming periods too</label>
+        <label><input type="radio" name="scope" value="past"> Previous periods too (retrospective)</label>
+        <label><input type="radio" name="scope" value="period" checked> Only this period</label>
+        <label><input type="radio" name="scope" value="future"> This period and coming periods</label>
+        <label><input type="radio" name="scope" value="all"> All periods</label>
       </fieldset>
-      <div class="small mute" style="margin-top:6px">Leave both unchecked to change only this period. Check both to apply it across all periods.</div>
+      <div class="small mute" style="margin-top:6px">Use “Only this period” for a one-off change, such as a double debit.</div>
       <button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
   },
   'add-group'() {
@@ -646,28 +689,40 @@ const actions = {
   },
   'edit-group'(el) {
     const g = grp(el.dataset.id);
-    const cats = groupCats(g).map(c => `<div class="list-btn"><span>${esc(c.name)}</span><span><button class="small" data-action="rename-cat" data-id="${c.id}" style="color:var(--green-d)">Rename</button> &nbsp; <button class="small neg" data-action="del-cat" data-id="${c.id}">Delete</button></span></div>`).join('');
+    const cats = groupCats(g).map(c => `<div class="list-btn category-manage-row"><b>${esc(c.name)}</b><span><button class="small" data-action="manage-subgroups" data-id="${c.id}" style="color:var(--green-d)">Subgroups (${catSubgroups(c.id).length})</button> &nbsp; <button class="small" data-action="rename-cat" data-id="${c.id}" style="color:var(--green-d)">Rename</button> &nbsp; <button class="small neg" data-action="del-cat" data-id="${c.id}">Delete</button></span></div>`).join('');
     openModal(`<h3>${esc(g.name)}</h3><form data-form="group" data-id="${g.id}"><label for="g-n">Group name</label><input id="g-n" name="name" required maxlength="40" value="${esc(g.name)}"><button class="btn" type="submit">Save name</button></form>
       <h2 style="font-size:16px">Categories</h2>${cats}
       <form data-form="newcat" data-id="${g.id}" class="row" style="margin-top:12px"><input name="name" placeholder="New category" required maxlength="40"><button class="btn sm" type="submit">Add</button></form>
       <button class="btn danger" data-action="del-group" data-id="${g.id}">Delete group</button><button class="btn ghost" data-action="close">Close</button>`);
   },
+  'manage-subgroups'(el) {
+    const c = cat(el.dataset.id); if (!c) return;
+    const rows = catSubgroups(c.id).map(s => `<div class="list-btn"><span>${esc(s.name)}</span><span><button class="small" data-action="rename-subgroup" data-id="${esc(s.id)}" style="color:var(--green-d)">Rename</button> &nbsp; <button class="small neg" data-action="delete-subgroup" data-id="${esc(s.id)}">Delete</button></span></div>`).join('');
+    openModal(`<h3>${esc(c.name)} subgroups</h3><div class="small mute">Subgroups organise transactions under this category; their spending counts towards the parent category budget.</div>${rows || '<div class="small mute" style="margin-top:12px">No subgroups yet.</div>'}<form data-form="newsubgroup" data-id="${esc(c.id)}" class="row" style="margin-top:12px"><input name="name" placeholder="New subgroup" required maxlength="40"><button class="btn sm" type="submit">Add</button></form><button class="btn ghost" data-action="close">Done</button>`);
+  },
+  'rename-subgroup'(el) { const s = S.subgroups.find(x => x.id === el.dataset.id), n = s && prompt('Rename subgroup', s.name); if (s && n && n.trim()) { s.name = n.trim().slice(0, 40); save(); actions['manage-subgroups']({ dataset: { id: s.catId } }); } },
+  'delete-subgroup'(el) { const s = S.subgroups.find(x => x.id === el.dataset.id); if (s && confirm(`Delete subgroup “${s.name}”? Transactions and debit orders will remain in the parent category.`)) { S.tx.forEach(t => { if (t.subgroupId === s.id) delete t.subgroupId; }); S.debitOrders.forEach(o => { if (o.subgroupId === s.id) delete o.subgroupId; }); S.subgroups = S.subgroups.filter(x => x.id !== s.id); save(); actions['manage-subgroups']({ dataset: { id: s.catId } }); } },
   'rename-cat'(el) { const c = cat(el.dataset.id), n = prompt('Rename category', c.name); if (n && n.trim()) { c.name = n.trim(); save(); actions['edit-group']({ dataset: { id: c.groupId } }); render(); } },
   'del-cat'(el) {
-    const c = cat(el.dataset.id), used = S.tx.filter(t => t.cat === c.id).length;
-    if (used) {
+    const c = cat(el.dataset.id), used = S.tx.filter(t => t.cat === c.id).length, linkedOrders = S.debitOrders.filter(o => o.cat === c.id).length;
+    if (used || linkedOrders) {
       const u = typeOf(c.id) === 'income' ? 'c_other_income' : 'c_uncategorised';
       if (u === c.id || !cat(u)) return alert('This category holds transactions and is the fallback category, so it cannot be deleted.');
-      if (!confirm(`${used} transaction(s) use "${c.name}". They will move to ${cat(u).name}. Continue?`)) return;
-      S.tx.forEach(t => { if (t.cat === c.id) t.cat = u; });
+      if (!confirm(`${used} transaction(s) and ${linkedOrders} debit order(s) use "${c.name}". They will move to ${cat(u).name}. Continue?`)) return;
+      S.tx.forEach(t => { if (t.cat === c.id) { t.cat = u; delete t.subgroupId; } });
+      S.debitOrders.forEach(o => { if (o.cat === c.id) { o.cat = u; delete o.subgroupId; } });
     } else if (!confirm(`Delete "${c.name}"?`)) return;
+    S.subgroups = S.subgroups.filter(s => s.catId !== c.id);
     S.cats = S.cats.filter(x => x.id !== c.id); for (const k in S.rules) if (S.rules[k] === c.id) delete S.rules[k];
     save(); actions['edit-group']({ dataset: { id: c.groupId } }); render();
   },
   'del-group'(el) {
     const g = grp(el.dataset.id);
     if (S.cats.some(c => c.groupId === g.id && S.tx.some(t => t.cat === c.id))) return alert('This group has transactions. Move or delete them first, or delete its categories one by one.');
+    if (S.cats.some(c => c.groupId === g.id && S.debitOrders.some(o => o.cat === c.id))) return alert('This group has debit orders linked to it. Move or delete those debit orders first.');
     if (!confirm(`Delete group "${g.name}" and its categories?`)) return;
+    const catIds = new Set(S.cats.filter(c => c.groupId === g.id).map(c => c.id));
+    S.subgroups = S.subgroups.filter(s => !catIds.has(s.catId));
     S.cats = S.cats.filter(c => c.groupId !== g.id); S.groups = S.groups.filter(x => x.id !== g.id); save(); closeModal(); render();
   },
   demo() { if (S.tx.length && !confirm('Add sample transactions to your existing data?')) return; demoData(); save(); ui.tab = 'budget'; ui.off = 0; closeModal(); render(); },
@@ -675,10 +730,10 @@ const actions = {
   wipe() { if (confirm('Delete ALL data in this browser? A JSON safety backup will download first.') && confirm('Really delete everything?')) { download(`budget-safety-before-delete-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S = defaults(); save(); ui.off = 0; render(); } },
   'export-json'() { download(`budget-backup-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); },
   'export-csv'() {
-    const rows = [['Date', 'Type', 'Group', 'Category', 'Description', 'Amount']].concat(S.tx.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => { const c = cat(t.cat), g = c && grp(c.groupId); return [t.date, g ? g.type : '', g ? g.name : '', c ? c.name : '', t.note || '', t.amount.toFixed(2)]; }));
+    const rows = [['Date', 'Type', 'Group', 'Category', 'Subgroup', 'Description', 'Amount']].concat(S.tx.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => { const c = cat(t.cat), g = c && grp(c.groupId), s = S.subgroups.find(x => x.id === t.subgroupId && x.catId === t.cat); return [t.date, g ? g.type : '', g ? g.name : '', c ? c.name : '', s ? s.name : '', t.note || '', t.amount.toFixed(2)]; }));
     download(`transactions-${iso(today())}.csv`, rows.map(r => r.map(csvCell).join(',')).join('\r\n'), 'text/csv');
   },
-  'import-json'() { pickFile('.json', txt => { try { const d = JSON.parse(txt); if (!BudgetCore.validBackup(d)) throw 0; if (!confirm('Replace ALL current data with this backup? A JSON safety backup of the current data will download first.')) return; download(`budget-safety-before-restore-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S = d; S.rules = S.rules || {}; ensureAccounts(S); if (!S.seeded) S.seeded = GROUP_DEFS.flatMap(g => g[4]).map(slug).filter(id => !ADDED.includes(id)); seedMissing(S); save(); render(); } catch (e) { alert('That file is not a valid backup. It must contain valid transactions, categories and groups.'); } }); },
+  'import-json'() { pickFile('.json', txt => { try { const d = JSON.parse(txt); if (!BudgetCore.validBackup(d)) throw 0; if (!confirm('Replace ALL current data with this backup? A JSON safety backup of the current data will download first.')) return; download(`budget-safety-before-restore-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S = ensureAppCollections(d); S.rules = S.rules || {}; ensureAccounts(S); if (!S.seeded) S.seeded = GROUP_DEFS.flatMap(g => g[4]).map(slug).filter(id => !ADDED.includes(id)); seedMissing(S); save(); render(); } catch (e) { alert('That file is not a valid backup. It must contain valid transactions, categories and groups.'); } }); },
   'import-csv'() { pickFiles('.csv,text/csv', importFiles); },
 };
 
@@ -926,7 +981,7 @@ async function getCloudRow() {
 function validCloudPayload(p) { return p && p.v === 1 && Array.isArray(p.tx) && Array.isArray(p.cats) && Array.isArray(p.groups); }
 function applyCloudRow(row) {
   if (!row || !validCloudPayload(row.payload)) { cloudMessage = 'Cloud data could not be read. Local data has been kept.'; return syncPanelRefresh(); }
-  S = ensureAccounts(seedMissing(row.payload));
+  S = ensureAppCollections(ensureAccounts(seedMissing(row.payload)));
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
   cloudVersion = Number(row.revision); cloudDirty = false; cloudConflict = pendingInitialCloud = null;
   cloudMessage = `Synced · ${new Date(row.updated_at).toLocaleString()}`; render();
@@ -977,7 +1032,7 @@ function localHasData() {
   const expectedCats = GROUP_DEFS.reduce((n, g) => n + g[4].length, 0);
   return S.tx.length > 0 || S.cats.some(c => c.budget > 0 || Object.keys(c.budgetPeriods || {}).length > 0 || (c.budgetSchedule || []).length > 0) || S.settings.startDay !== 1 ||
     S.groups.length !== GROUP_DEFS.length || S.cats.length !== expectedCats || Object.keys(S.rules || {}).length > 0 ||
-    Object.values(S.accountSettings || {}).some(a => a && (a.isDebt || Number(a.openingBalance) || Number(a.allowedDebt) || a.asOf)) ||
+    Object.values(S.accountSettings || {}).some(a => a && (a.isDebt || Number(a.openingBalance) || Number(a.allowedDebt) || a.asOf)) || S.debitOrders.length > 0 || S.subgroups.length > 0 ||
     JSON.stringify(S.accounts) !== JSON.stringify(DEFAULT_ACCOUNTS);
 }
 async function startCloudSession(session) {
@@ -1088,6 +1143,7 @@ document.addEventListener('submit', async e => {
     S.accounts[index] = name;
     if (oldName !== name) {
       S.tx.forEach(t => { if (t.acct === oldName) t.acct = name; });
+      S.debitOrders.forEach(o => { if (o.acct === oldName) o.acct = name; });
       for (const k in S.accountAliases) if (S.accountAliases[k] === oldName) S.accountAliases[k] = name;
       delete S.accountSettings[oldName];
     }
@@ -1113,17 +1169,31 @@ document.addEventListener('submit', async e => {
     const amount = r2(parseFloat(d.amount)); if (!(amount > 0) || !d.date || !d.cat) return;
     const note = (d.note || '').trim();
     const kc = cat(d.cat), dir = typeOf(d.cat) === 'income' ? 'in' : kc && kc.dir ? kc.dir : d.refund ? 'in' : 'out';
+    const subgroup = S.subgroups.find(s => s.id === d.subgroupId && s.catId === d.cat);
     if (id) {
       const orig = S.tx.find(t => t.id === id), sim = d.applyall ? similarTx(orig) : [];   // find matches before the note/category change
       Object.assign(orig, { amount, date: d.date, cat: d.cat, note, dir, acct: d.acct || '' });
-      sim.forEach(x => { x.cat = d.cat; x.dir = dir; });
+      if (subgroup) orig.subgroupId = subgroup.id; else delete orig.subgroupId;
+      sim.forEach(x => { x.cat = d.cat; x.dir = dir; if (subgroup) x.subgroupId = subgroup.id; else delete x.subgroupId; });
       if (sim.length) setTimeout(() => toast(`Also updated ${sim.length} similar transaction${sim.length === 1 ? '' : 's'}`), 0);
-    } else S.tx.push({ id: uid(), amount, date: d.date, cat: d.cat, note, dir, ...(d.acct ? { acct: d.acct } : {}) });
+    } else S.tx.push({ id: uid(), amount, date: d.date, cat: d.cat, note, dir, ...(d.acct ? { acct: d.acct } : {}), ...(subgroup ? { subgroupId: subgroup.id } : {}) });
     if (note) S.rules[norm(note)] = d.cat;
+  } else if (f.dataset.form === 'debit-order') {
+    const name = String(d.name || '').trim().slice(0, 60), amount = r2(Number(d.amount)), day = Number(d.day), c = cat(d.cat);
+    if (!name || !Number.isInteger(day) || day < 1 || day > 31 || !(amount > 0) || !c || typeOf(c.id) !== 'expense') return alert('Enter a name, valid monthly day, amount and spending category.');
+    const sub = S.subgroups.find(s => s.id === d.subgroupId && s.catId === c.id);
+    const order = { id: id || uid(), name, day, amount, acct: d.acct || '', cat: c.id, ...(sub ? { subgroupId: sub.id } : {}) };
+    if (id) { const i = S.debitOrders.findIndex(x => x.id === id); if (i >= 0) S.debitOrders[i] = order; else S.debitOrders.push(order); }
+    else S.debitOrders.push(order);
+  } else if (f.dataset.form === 'newsubgroup') {
+    const name = String(d.name || '').trim().slice(0, 40), c = cat(id);
+    if (!name || !c) return;
+    if (catSubgroups(c.id).some(s => s.name.toLowerCase() === name.toLowerCase())) return alert('That subgroup already exists in this category.');
+    S.subgroups.push({ id: 'sg_' + uid(), catId: c.id, name }); save(); actions['manage-subgroups']({ dataset: { id: c.id } }); return;
   } else if (f.dataset.form === 'budget') {
     const amount = d.budget === '' ? 0 : Number(d.budget);
     if (!Number.isFinite(amount) || amount < 0) return alert('Enter a valid budget amount.');
-    setBudget(cat(id), r2(amount), period(ui.off), d.includePast === 'on', d.includeFuture === 'on');
+    setBudget(cat(id), r2(amount), period(ui.off), d.scope || 'period');
   }
   else if (f.dataset.form === 'group') {
     const name = d.name.trim(); if (!name) return;
