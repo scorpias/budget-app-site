@@ -84,6 +84,9 @@ h2{font-size:20px;margin:26px 0 10px}
 .group.open .body{display:block}
 .cat{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);width:100%;text-align:left}
 .cat:last-child{border-bottom:0}
+.subgroup-budget-list{padding:4px 24px 8px 40px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--track) 28%,var(--card))}
+.subgroup-budget-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:5px 0;color:var(--mute);font-size:13px}
+.subgroup-budget-row b{color:var(--ink);font-size:13px;white-space:nowrap}
 .cat .edit{padding:6px;border-radius:8px;color:var(--mute)}
 .setbudget{color:var(--green-d);font-size:14px}
 /* transactions */

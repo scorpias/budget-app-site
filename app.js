@@ -15,12 +15,12 @@ const CLOUD_TABLE = 'budget_sync';
 const DEFAULT_ACCOUNTS = ['Cheque Account', 'Discovery CC', 'Nedbank R110', 'Nedbank R100', 'Nedbank R66', 'Nedbank R45'];
 const GROUP_DEFS = [
   ['income', 'Income', 'income', '#10b981', ['Salaries & Wages', 'Interest', 'Friends & Family', 'Cash', 'Other income']],
-  ['day', 'Day-to-day', 'expense', '#94a3b8', ['Groceries', 'Eating out & takeaways', 'Fuel', 'Transport & e-hailing', 'Clothing', 'Personal care', 'Health & pharmacy', 'Entertainment', 'Gifts & donations', 'Household & maintenance', 'Cash withdrawals', 'Pets', 'Shopping', 'Vehicle running costs']],
-  ['rec', 'Recurring', 'expense', '#5fc4a8', ['Rent / Bond', 'Rates & utilities', 'Electricity & water', 'Subscriptions', 'School fees & education', 'Domestic worker']],
-  ['fees', 'Bank Fees', 'expense', '#e3d58a', ['Monthly account fees', 'Transaction fees', 'Finance charges']],
-  ['comm', 'Communications', 'expense', '#6ea8f5', ['Cellphone', 'Internet & fibre']],
-  ['debt', 'Debt', 'expense', '#e08a9a', ['Credit card', 'Personal loan', 'Vehicle finance', 'Store accounts']],
-  ['ins', 'Insurance', 'expense', '#7fbcc4', ['Medical aid', 'Vehicle insurance', 'Home & contents', 'Life & funeral cover', 'Other insurance']],
+  ['day', 'Day-to-day', 'expense', '#8b5cf6', ['Groceries', 'Eating out & takeaways', 'Fuel', 'Transport & e-hailing', 'Clothing', 'Personal care', 'Health & pharmacy', 'Entertainment', 'Gifts & donations', 'Household & maintenance', 'Cash withdrawals', 'Pets', 'Shopping', 'Vehicle running costs']],
+  ['rec', 'Recurring', 'expense', '#ec4899', ['Rent / Bond', 'Rates & utilities', 'Electricity & water', 'Subscriptions', 'School fees & education', 'Domestic worker']],
+  ['fees', 'Bank Fees', 'expense', '#e3b928', ['Monthly account fees', 'Transaction fees', 'Finance charges']],
+  ['comm', 'Communications', 'expense', '#4f8ee8', ['Cellphone', 'Internet & fibre']],
+  ['debt', 'Debt', 'expense', '#f97316', ['Credit card', 'Personal loan', 'Vehicle finance', 'Store accounts']],
+  ['ins', 'Insurance', 'expense', '#9a6b45', ['Medical aid', 'Vehicle insurance', 'Home & contents', 'Life & funeral cover', 'Other insurance']],
   ['sav', 'Savings & Investments', 'savings', '#a78bfa', ['Emergency fund', 'Retirement annuity', 'Tax-free savings', 'Investments']],
   ['xfer', 'Transfers & loans', 'transfer', '#9aa5ad', ['Loan proceeds', 'Transfers in', 'Transfers out']],
   ['unc', 'Uncategorised', 'expense', '#b0b7bb', ['Uncategorised']],
@@ -60,6 +60,8 @@ function ensureAccounts(st) {
 function ensureAppCollections(st) {
   if (!Array.isArray(st.subgroups)) st.subgroups = [];
   if (!Array.isArray(st.debitOrders)) st.debitOrders = [];
+  const standardColors = Object.fromEntries(GROUP_DEFS.map(([id, , , color]) => ['g_' + id, color]));
+  for (const g of st.groups) if (standardColors[g.id]) g.color = standardColors[g.id];
   return st;
 }
 function defaults() {
@@ -220,7 +222,7 @@ function restoreNavigation(state) {
 function ring(pct, color, size, stroke, over) {
   const r = (size - stroke) / 2, c = 2 * Math.PI * r, p = clamp(pct, 0, 1);
   return `<svg viewBox="0 0 ${size} ${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--track)" stroke-width="${stroke}"/>` +
-    (p > 0 ? `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${over ? 'var(--red)' : color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${c * p} ${c}"/>` : '') + '</svg>';
+    (p > 0 ? `<circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${c * p} ${c}"/>` : '') + '</svg>';
 }
 const chev = '<svg class="chev" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>';
 const pencil = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>';
@@ -354,16 +356,21 @@ function groupCard(g, t, p, isIncome, incLeft) {
   let rows = '';
   for (const c of groupCats(g)) {
     const a = t.by[c.id] || 0, b = budgetFor(c, p), o = !isIncome && b > 0 && a > b;
+    const subs = catSubgroups(c.id).map(s => {
+      const total = r2(S.tx.filter(x => x.date >= p.s && x.date <= p.e && x.subgroupId === s.id && x.cat === c.id).reduce((n, x) => n + (isRefund(x) ? -x.amount : x.amount), 0));
+      return `<div class="subgroup-budget-row"><span>${esc(s.name)}</span><b class="num">${money(total)}</b></div>`;
+    }).join('');
     rows += `<div class="cat"><button class="grow" style="text-align:left" data-action="cat-tx" data-id="${c.id}">
       <div class="${a || b ? '' : 'mute'}"><span class="dot category-dot" style="background:${g.color}"></span>${esc(c.name)}</div>
-      ${b > 0 ? `<div class="bar"><i class="${o ? 'over' : ''}" style="--bar-color:${g.color};width:${clamp(a / b, 0, 1) * 100}%"></i></div>` : ''}</button>
-      <div style="text-align:right">${b > 0 || a > 0 ? `<b class="num ${o ? 'neg' : ''}">${money(a)}</b>${b > 0 ? `<span class="mute small num"> / ${money(b)}</span>` : ''}` : `<span class="setbudget">Set budget</span>`}</div>
+      ${b > 0 ? `<div class="bar"><i style="--bar-color:${g.color};width:${clamp(a / b, 0, 1) * 100}%"></i></div>` : ''}</button>
+      <div style="text-align:right">${b > 0 || a > 0 ? `<b class="num">${money(a)}</b>${b > 0 ? `<span class="mute small num"> / ${money(b)}</span>` : ''}` : `<span class="setbudget">Set budget</span>`}</div>
       <button class="edit" data-action="edit-budget" data-id="${c.id}" aria-label="Edit budget for ${esc(c.name)}">${pencil}</button></div>`;
+    if (subs) rows += `<div class="subgroup-budget-list">${subs}</div>`;
   }
   return `<div class="card group ${open ? 'open' : ''}"><button class="head" data-action="toggle" data-id="${g.id}">
     <div class="mini">${ring(pct, g.color, 42, 5, over)}</div>
     <div class="grow"><div style="font-size:17px">${esc(g.name)}</div>
-    <div><b class="num ${over ? 'neg' : ''}">${money(sum)}</b> <span class="mute small num">/ ${money(bud)}</span></div>${sub}</div>${chev}</button>
+    <div><b class="num">${money(sum)}</b> <span class="mute small num">/ ${money(bud)}</span></div>${sub}</div>${chev}</button>
     <div class="body">${rows || '<div class="empty small">No categories</div>'}</div></div>`;
 }
 
