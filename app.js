@@ -78,6 +78,9 @@ function ensureAccounts(st) {
     const m = String(tx.acct || '').match(/(\d{4})$/), name = m && st.accountAliases[m[1]];
     if (name) tx.acct = name;
   }
+  const extras = [...new Set((st.tx || []).map(tx => tx.acct).filter(Boolean))]
+    .filter(name => !st.accounts.includes(name)).sort((a, b) => a.localeCompare(b));
+  st.accounts.push(...extras);
   return st;
 }
 function ensureAppCollections(st) {
@@ -129,6 +132,11 @@ const grp = id => S.groups.find(g => g.id === id);
 const cat = id => S.cats.find(c => c.id === id);
 const grpOfCat = id => { const c = cat(id); return c && grp(c.groupId); };
 const typeOf = id => (grpOfCat(id) || {}).type;
+const accountNames = () => {
+  const ordered = [...(S.accounts || [])];
+  const extras = [...new Set(S.tx.map(t => t.acct).filter(Boolean))].filter(a => !ordered.includes(a)).sort((a, b) => a.localeCompare(b));
+  return [...ordered, ...extras];
+};
 // Direction of money relative to the account it was recorded in. Imported rows store it; manual rows derive it.
 const dirOf = t => t.dir || (typeOf(t.cat) === 'income' || (cat(t.cat) || {}).dir === 'in' ? 'in' : 'out');
 function accountBalance(name) {
@@ -285,7 +293,7 @@ function totalAvailable() {
   return r2(Object.keys(S.accountSettings).reduce((sum, name) => sum + (accountAvailable(name) || 0), 0));
 }
 function availableBreakdown() {
-  const names = [...new Set([...(S.accounts || []), ...S.tx.map(t => t.acct).filter(Boolean)])].sort();
+  const names = accountNames();
   const rows = names.map(name => {
     const cfg = S.accountSettings[name], amount = accountAvailable(name);
     if (!cfg) return `<button class="available-row untracked" data-action="available-account" data-account="${esc(name)}"><span><b>${esc(name)}</b><span class="small mute">Balance or debt limit not configured</span></span><span class="small mute">Set up →</span></button>`;
@@ -351,15 +359,15 @@ function budgetView() {
 }
 
 function transferGroupCard(p) {
-  const accountNames = [...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
+  const orderedAccounts = accountNames();
   const transfers = S.tx.filter(x => x.date >= p.s && x.date <= p.e && typeOf(x.cat) === 'transfer');
   const isIn = x => x.cat === 'c_transfers_in' || (cat(x.cat) || {}).name === 'Transfers in';
   const isOut = x => x.cat === 'c_transfers_out' || (cat(x.cat) || {}).name === 'Transfers out';
   const totalIn = r2(transfers.filter(isIn).reduce((n, x) => n + x.amount, 0));
   const totalOut = r2(transfers.filter(isOut).reduce((n, x) => n + x.amount, 0));
   const accountKey = x => x.acct || 'Unlinked account';
-  if (transfers.some(x => !x.acct)) accountNames.push('Unlinked account');
-  const rows = accountNames.map(name => {
+  if (transfers.some(x => !x.acct)) orderedAccounts.push('Unlinked account');
+  const rows = orderedAccounts.map(name => {
     const received = r2(transfers.filter(x => accountKey(x) === name && isIn(x)).reduce((n, x) => n + x.amount, 0));
     const sent = r2(transfers.filter(x => accountKey(x) === name && isOut(x)).reduce((n, x) => n + x.amount, 0));
     return `<div class="transfer-row"><b>${esc(name)}</b><span><small>In</small><strong class="num">${money(received)}</strong></span><span><small>Out</small><strong class="num">${money(sent)}</strong></span></div>`;
@@ -441,7 +449,7 @@ function txList(list) {
 }
 
 function accountsView() {
-  const names = [...new Set([...(S.accounts || []), ...S.tx.map(t => t.acct).filter(Boolean)])].sort();
+  const names = accountNames();
   if (!names.length) return `${pageBack()}<h1>Accounts</h1><div class="empty">Add an account in Settings to get started.</div>`;
   const account = names.includes(ui.selectedAccount) ? ui.selectedAccount : names.find(a => S.tx.some(t => t.acct === a)) || names[0];
   const p = period(ui.off), q = ui.q.trim().toLowerCase(), cfg = S.accountSettings[account] || {};
@@ -549,10 +557,10 @@ function settingsView() {
   <div class="card"><b>Budget period</b><div class="small mute">Your budget month starts on this day. Use your pay day (e.g. 25th) for pay-cycle budgeting.</div>
     <label for="startDay">Period starts on the</label><select id="startDay">${startOpts}</select></div>
   ${syncPanel()}
-  <div class="card"><b>Accounts</b><div class="small mute" style="margin-bottom:6px">Configure accounts here. Mark debt accounts, enter their signed opening balance and allowed debt. Later transactions and transfers update each balance automatically.</div>${S.accounts.map((a, i) => {
+  <div class="card"><b>Accounts</b><div class="small mute" style="margin-bottom:6px">Use the arrows to set the account order used throughout the app. Configure debt accounts with their signed balance and allowed debt; transactions and transfers update balances automatically.</div>${S.accounts.map((a, i) => {
     const cfg = S.accountSettings[a] || {}, bal = accountBalance(a), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -bal), over = cfg.isDebt && limit > 0 && debt > limit;
     const details = cfg.isDebt ? `<div class="small ${over ? 'neg' : 'mute'}">Balance ${money(bal)} · Allowed debt ${limit ? money(limit) : 'not set'}${over ? ` · ${money(debt - limit)} over limit` : ''}</div>` : cfg.asOf ? `<div class="small mute">Cash balance ${money(bal)}</div>` : '<div class="small mute">Cash balance not set</div>';
-    return `<div class="account-setting"><div class="grow"><b>${esc(a)}</b>${details}</div><button class="btn sm ghost" data-action="view-account" data-account="${esc(a)}">Activity</button><button class="btn sm ghost" data-action="configure-account" data-index="${i}">Configure</button></div>`;
+    return `<div class="account-setting"><div class="account-order"><button class="account-order-btn" data-action="move-account" data-index="${i}" data-direction="up" aria-label="Move ${esc(a)} up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="account-order-btn" data-action="move-account" data-index="${i}" data-direction="down" aria-label="Move ${esc(a)} down" ${i === S.accounts.length - 1 ? 'disabled' : ''}>↓</button></div><div class="grow"><b>${esc(a)}</b>${details}</div><button class="btn sm ghost" data-action="view-account" data-account="${esc(a)}">Activity</button><button class="btn sm ghost" data-action="configure-account" data-index="${i}">Configure</button></div>`;
   }).join('')}
     <button class="btn ghost" data-action="add-account">Add account</button></div>
   <div class="card"><b>Categories</b><div class="small mute" style="margin-bottom:6px">Tap a group to rename it, add or remove categories.</div>${groups}
@@ -592,7 +600,7 @@ function debitOrderForm(id) {
   const o = id ? S.debitOrders.find(x => x.id === id) : null;
   const cats = S.cats.filter(c => typeOf(c.id) === 'expense');
   const selectedCat = o && cat(o.cat) ? o.cat : cats[0]?.id || '';
-  const accounts = [...new Set([...(S.accounts || []), ...S.tx.map(t => t.acct).filter(Boolean)])].sort();
+  const accounts = accountNames();
   openModal(`<h3>${o ? 'Edit' : 'Add'} debit order</h3><form data-form="debit-order" data-id="${o ? esc(o.id) : ''}">
     <label for="do-name">Name</label><input id="do-name" name="name" required maxlength="60" value="${esc(o ? o.name : '')}" placeholder="e.g. Fibre">
     <label for="do-day">Monthly run day</label><input id="do-day" name="day" type="number" min="1" max="31" step="1" required value="${o ? Number(o.day) : ''}" placeholder="1–31">
@@ -614,7 +622,7 @@ function txForm(id) {
   const type = t ? (['income', 'transfer'].includes(typeOf(t.cat)) ? typeOf(t.cat) : 'expense') : 'expense';
   const types = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']];
   const defDate = (() => { const p = period(ui.off); const td = today(); return iso(ui.off === 0 ? td : p.sd); })();
-  const accountOpts = [`<option value="" ${!t || !t.acct ? 'selected' : ''} disabled>Choose account</option>`, ...[...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort().map(a => `<option value="${esc(a)}" ${t && t.acct === a ? 'selected' : ''}>${esc(a)}</option>`)].join('');
+  const accountOpts = [`<option value="" ${!t || !t.acct ? 'selected' : ''} disabled>Choose account</option>`, ...accountNames().map(a => `<option value="${esc(a)}" ${t && t.acct === a ? 'selected' : ''}>${esc(a)}</option>`)].join('');
   openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
     <div class="seg" style="width:100%">${types.map(([value, label]) => `<label style="flex:1;margin:0"><input type="radio" name="type" value="${value}" ${type === value ? 'checked' : ''} hidden><span class="segb">${label}</span></label>`).join('')}</div>
     <label for="f-amt">Amount (R)</label><input id="f-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
@@ -648,7 +656,7 @@ function transferForm(id) {
   const peer = t && t.link ? S.tx.find(x => x.id === t.link) : null;
   const outgoing = t && peer ? (dirOf(t) === 'out' ? t : peer) : null;
   const incoming = t && peer ? (dirOf(t) === 'in' ? t : peer) : null;
-  const accounts = [...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort();
+  const accounts = accountNames();
   const date = t ? t.date : iso(today());
   const from = outgoing ? outgoing.acct : accounts[0] || '';
   const to = incoming ? incoming.acct : accounts.find(a => a !== from) || '';
@@ -686,6 +694,7 @@ const actions = {
   'add-normal-tx'() { txForm(); },
   'add-transfer'() { transferForm(); },
   'add-account'() { const name = prompt('New account name'); if (!name || !name.trim()) return; const n = name.trim().slice(0, 60); if (S.accounts.some(a => a.toLowerCase() === n.toLowerCase())) return alert('That account already exists.'); S.accounts.push(n); save(); render(); },
+  'move-account'(el) { const i = Number(el.dataset.index), j = i + (el.dataset.direction === 'up' ? -1 : 1); if (i < 0 || j < 0 || i >= S.accounts.length || j >= S.accounts.length) return; [S.accounts[i], S.accounts[j]] = [S.accounts[j], S.accounts[i]]; save(); render(); },
   'configure-account'(el) { const i = +el.dataset.index, name = el.dataset.account || S.accounts[i]; if (!name) return; const cfg = S.accountSettings[name] || {}; openModal(`<h3>Configure account</h3><form data-form="account" data-name="${esc(name)}">
     <label for="account-name">Account name</label><input id="account-name" name="name" maxlength="60" required value="${esc(name)}">
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" name="isDebt" style="width:auto" ${cfg.isDebt ? 'checked' : ''}> Track this as a debt account</label>

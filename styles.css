@@ -142,6 +142,9 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
 .category-manage-row>span{display:flex;flex-wrap:wrap;gap:2px 8px}
 .account-setting{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
 .account-setting:last-of-type{border-bottom:0}
+.account-order{display:flex;flex-direction:column;gap:3px}
+.account-order-btn{width:30px;height:27px;display:grid;place-items:center;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:14px;line-height:1}
+.account-order-btn:disabled{opacity:.35;cursor:default}
 .account-balance-card{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .selected-account-card{padding:14px 16px 16px;margin:8px 0 14px;background:var(--card);border:2px solid color-mix(in srgb,var(--green) 38%,var(--line));border-radius:18px;box-shadow:0 4px 14px rgba(25,45,48,.055)}
 .selected-account-card label{margin:0 0 6px;color:var(--green-d);font-size:14px;font-weight:700;letter-spacing:.01em}
