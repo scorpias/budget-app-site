@@ -14,24 +14,22 @@ let cloudConflict = null, pendingInitialCloud = null, cloudTimer = null, cloudBu
 const CLOUD_TABLE = 'budget_sync';
 const DEFAULT_ACCOUNTS = ['Cheque Account', 'Discovery CC', 'Nedbank R110', 'Nedbank R100', 'Nedbank R66', 'Nedbank R45'];
 const GROUP_DEFS = [
-  ['income', 'Income', 'income', '#10b981', ['Salaries & Wages', 'Interest', 'Friends & Family', 'Cash', 'Other income']],
+  ['income', 'Income', 'income', '#10b981', ['Salaries & Wages', 'Interest', 'Friends & Family', 'Cash', 'Other income', 'Loan proceeds']],
   ['day', 'Day-to-day', 'expense', '#8b5cf6', ['Groceries', 'Eating out & takeaways', 'Fuel', 'Transport & e-hailing', 'Clothing', 'Personal care', 'Health & pharmacy', 'Entertainment', 'Gifts & donations', 'Household & maintenance', 'Cash withdrawals', 'Pets', 'Shopping', 'Vehicle running costs']],
   ['rec', 'Recurring', 'expense', '#ec4899', ['Rent / Bond', 'Rates & utilities', 'Electricity & water', 'Subscriptions', 'School fees & education', 'Domestic worker']],
   ['fees', 'Bank Fees', 'expense', '#e3b928', ['Monthly account fees', 'Transaction fees', 'Finance charges']],
   ['comm', 'Communications', 'expense', '#4f8ee8', ['Cellphone', 'Internet & fibre']],
-  ['debt', 'Debt', 'expense', '#f97316', ['Credit card', 'Personal loan', 'Loan repayment', 'Vehicle finance', 'Store accounts']],
+  ['debt', 'Debt', 'expense', '#f97316', ['Credit card', 'Loan repayments', 'Vehicle finance', 'Store accounts']],
   ['ins', 'Insurance', 'expense', '#9a6b45', ['Medical aid', 'Vehicle insurance', 'Home & contents', 'Life & funeral cover', 'Other insurance']],
   ['sav', 'Savings & Investments', 'savings', '#a78bfa', ['Emergency fund', 'Retirement annuity', 'Tax-free savings', 'Investments']],
-  ['loan', 'Loans received', 'loan', '#0ea5a4', ['Loan proceeds']],
   ['xfer', 'Transfers', 'transfer', '#9aa5ad', ['Transfers in', 'Transfers out']],
   ['unc', 'Uncategorised', 'expense', '#b0b7bb', ['Uncategorised']],
 ];
-// Loan proceeds change account balances but are borrowing, not earned income.
-// Transfers and loans are excluded from income/expense/savings totals.
+// Loan proceeds are included in the user's income total; repayments are debt expenses.
 const DIR = { 'Loan proceeds': 'in', 'Transfers in': 'in', 'Transfers out': 'out' };
 // Categories added after v1 shipped: migrated into existing data once (so deleting them later sticks).
 const ADDED = ['Cash withdrawals', 'Pets', 'Shopping', 'Vehicle running costs', 'Loan proceeds', 'Transfers in', 'Transfers out'].map(n => 'c_' + n.toLowerCase().replace(/[^a-z0-9]+/g, '_'));
-const slug = s => 'c_' + s.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+const slug = s => s === 'Loan repayments' ? 'c_personal_loan' : 'c_' + s.toLowerCase().replace(/[^a-z0-9]+/g, '_');
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 function seedMissing(st) {
@@ -47,7 +45,28 @@ function seedMissing(st) {
     }
   }
   const proceeds = st.cats.find(c => c.id === 'c_loan_proceeds');
-  if (proceeds) { proceeds.groupId = 'g_loan'; proceeds.name = 'Loan proceeds'; proceeds.dir = 'in'; }
+  if (proceeds) { proceeds.groupId = 'g_income'; proceeds.name = 'Loan proceeds'; proceeds.dir = 'in'; }
+  st.groups = st.groups.filter(g => g.id !== 'g_loan');
+  // Consolidate legacy loan labels without changing transaction IDs, accounts or dates.
+  const repayment = st.cats.find(c => c.id === 'c_personal_loan');
+  const oldRepayment = st.cats.find(c => c.id === 'c_loan_repayment');
+  if (repayment) {
+    repayment.groupId = 'g_debt'; repayment.name = 'Loan repayments';
+    if (oldRepayment) {
+      for (const field of ['budget', 'budgetPeriods', 'budgetSchedule']) {
+        if ((field === 'budget' && !(Number(repayment[field]) > 0)) || (field !== 'budget' && repayment[field] == null)) {
+          if (oldRepayment[field] != null) repayment[field] = oldRepayment[field];
+        }
+      }
+      for (const tx of st.tx || []) if (tx.cat === oldRepayment.id) tx.cat = repayment.id;
+      for (const sub of st.subgroups || []) if (sub.catId === oldRepayment.id) sub.catId = repayment.id;
+      for (const key of Object.keys(st.rules || {})) if (st.rules[key] === oldRepayment.id) st.rules[key] = repayment.id;
+      st.cats = st.cats.filter(c => c.id !== oldRepayment.id);
+    }
+  }
+  for (const tx of st.tx || []) {
+    if (tx.cat === 'c_loan_proceeds' && (tx.dir || 'in') === 'out' && repayment) tx.cat = repayment.id;
+  }
   return st;
 }
 function ensureAccounts(st) {
@@ -322,7 +341,6 @@ function budgetView() {
     <section class="budget-section income-section"><h2>Income</h2><div class="group-list income-groups">`;
   for (const g of incG) html += groupCard(g, t, p, true, incLeft);
   html += `</div></section>
-    <section class="budget-section loans-section"><h2>Loans received</h2>${loanGroupCard(p)}</section>
     <section class="budget-section transfer-section"><h2>Transfers</h2>${transferGroupCard(p)}</section>
     <section class="budget-section spending-section"><h2>Spending groups</h2><div class="group-list spending-groups">`;
   for (const g of S.groups.filter(g => g.type === 'expense')) html += groupCard(g, t, p);
@@ -330,19 +348,6 @@ function budgetView() {
   const sg = S.groups.filter(g => g.type === 'savings');
   if (sg.length) { html += `<h2>Savings &amp; investments</h2><div class="group-list">`; for (const g of sg) html += groupCard(g, t, p); html += `</div>`; }
   return html;
-}
-
-function loanGroupCard(p) {
-  const loans = S.tx.filter(x => x.date >= p.s && x.date <= p.e && typeOf(x.cat) === 'loan');
-  const accounts = [...new Set(loans.map(x => x.acct || 'Unlinked account'))].sort((a, b) => a.localeCompare(b));
-  const total = r2(loans.reduce((n, x) => n + x.amount, 0));
-  const rows = accounts.map(name => {
-    const amount = r2(loans.filter(x => (x.acct || 'Unlinked account') === name).reduce((n, x) => n + x.amount, 0));
-    return `<div class="loan-row"><b>${esc(name)}</b><span><small>Received</small><strong class="num">${money(amount)}</strong></span></div>`;
-  }).join('');
-  return `<div class="card loan-group"><div class="row between"><b>Loan proceeds</b><b class="num">${money(total)}</b></div>
-    ${rows || '<div class="empty small" style="margin-top:10px">No loan proceeds in this period</div>'}
-    <div class="small mute" style="margin-top:8px">Borrowed money is excluded from income totals.</div></div>`;
 }
 
 function transferGroupCard(p) {
@@ -606,8 +611,8 @@ function simBox(t) {
 }
 function txForm(id) {
   const t = id ? S.tx.find(x => x.id === id) : null;
-  const type = t ? (['income', 'loan', 'transfer'].includes(typeOf(t.cat)) ? typeOf(t.cat) : 'expense') : 'expense';
-  const types = [['expense', 'Expense'], ['income', 'Income'], ['loan', 'Loan'], ['transfer', 'Transfer']];
+  const type = t ? (['income', 'transfer'].includes(typeOf(t.cat)) ? typeOf(t.cat) : 'expense') : 'expense';
+  const types = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']];
   const defDate = (() => { const p = period(ui.off); const td = today(); return iso(ui.off === 0 ? td : p.sd); })();
   const accountOpts = [`<option value="" ${!t || !t.acct ? 'selected' : ''} disabled>Choose account</option>`, ...[...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort().map(a => `<option value="${esc(a)}" ${t && t.acct === a ? 'selected' : ''}>${esc(a)}</option>`)].join('');
   openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
@@ -836,8 +841,8 @@ const KEYWORD_RULES = [
   [/facility fee|maintenance fee|monthly (account )?fee|service fee/i, 'Monthly account fees'],
   [/^interest\b|interest \d{2}\/\d{2}|overdraft interest|finance charge/i, 'Finance charges'],
   [/salary|wages|payroll|innate tech/i, 'Salaries & Wages'],
+  [/loan repay|loan instal|lening terug|terugbetaling lening/i, 'Loan repayments', 'out'],
   [/loan|lening|finchoice/i, 'Loan proceeds', 'in'],
-  [/loan repay|loan instal/i, 'Loan repayment', 'out'],
   [/wesbank|vehicle finance|mfc|mercedes-benz fin|toyota fin/i, 'Vehicle finance'],
   [/nedcard|a p o payment|credit card|^cc$|discbank|^g3 |capitec card|absa card/i, 'Credit card', 'out'],
   [/pay just now|stitch bnpl|payflex|mobicred|zero pay|bnpl|store acc/i, 'Store accounts'],
@@ -871,7 +876,6 @@ function suggestCat(desc, inbound) {
     return inbound ? 'c_transfers_in' : 'c_transfers_out';
   const okDir = id => {
     const k = cat(id), g = k && grp(k.groupId); if (!g) return false;
-    if (g.type === 'loan') return inbound && k.dir === 'in';
     if (g.type === 'transfer') return k.dir === (inbound ? 'in' : 'out');
     if (inbound) return g.type === 'income' || (g.type === 'expense' && !['g_debt', 'g_unc'].includes(g.id)); // expense + inbound = refund
     return g.type !== 'income';
