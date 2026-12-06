@@ -53,9 +53,9 @@ h2{font-size:20px;margin:26px 0 10px}
 .group{padding:0;overflow:hidden}
 .group-list{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .group-list>.group{margin:0}
-.budget-group-layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"income" "spending" "transfers";gap:26px 16px}
+.budget-group-layout{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"income" "loans" "spending" "transfers";gap:26px 16px}
 .budget-section{grid-area:auto;min-width:0}
-.income-section{grid-area:income}.spending-section{grid-area:spending}.transfer-section{grid-area:transfers}
+.income-section{grid-area:income}.loans-section{grid-area:loans}.spending-section{grid-area:spending}.transfer-section{grid-area:transfers}
 .budget-section h2{margin:0 0 12px}
 .transfer-group{margin:0}
 .transfer-group .body{padding:0 18px}
@@ -70,6 +70,10 @@ h2{font-size:20px;margin:26px 0 10px}
 .transfer-totals{display:flex;gap:16px;margin-top:2px}
 .transfer-totals>span{display:flex;align-items:baseline;gap:4px}
 .transfer-totals small{font-size:11px;color:var(--mute)}
+.loan-group{margin:0}
+.loan-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding-top:10px;margin-top:10px;border-top:1px solid var(--line)}
+.loan-row>span{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.loan-row small{font-size:11px;color:var(--mute)}
 .transfer-totals b{font-size:14px}
 .budget-scope{margin-top:14px;padding:12px;border:1px solid var(--line);border-radius:12px}
 .budget-scope legend{padding:0 6px;font-size:13px;font-weight:600;color:var(--ink)}
@@ -178,7 +182,7 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   .grid2 .card{padding:22px}
   .ring{width:94px;height:94px}
   .group-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-  .budget-group-layout{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"income transfers" "spending spending";column-gap:24px;row-gap:34px}
+  .budget-group-layout{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"income loans" "spending spending" "transfers transfers";column-gap:24px;row-gap:34px}
   .transfer-section{display:flex;flex-direction:column}
   .transfer-group{flex:1;display:flex;flex-direction:column}
   .transfer-group>.body{flex:1}
@@ -218,7 +222,7 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   #app{margin-left:220px;padding-left:32px;padding-right:32px}
   .nav{width:220px}
   .group-list{grid-template-columns:minmax(0,1fr)}
-  .budget-group-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"income" "spending" "transfers";row-gap:26px}
+  .budget-group-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"income" "loans" "spending" "transfers";row-gap:26px}
 }
 @media (max-width:390px){.nav button{font-size:10px}.nav svg{width:23px;height:23px}.nav button span{letter-spacing:-.02em}}
 @media (prefers-reduced-motion:reduce){
