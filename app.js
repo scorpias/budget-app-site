@@ -224,10 +224,8 @@ function totals(p) {
     if (ty === 'income') income += v; else if (ty === 'savings') saved += v; else if (ty === 'expense') spent += v;
   }
   for (const occurrence of debitOrderOccurrences(p)) {
-    by[occurrence.cat] = (by[occurrence.cat] || 0) + occurrence.amount;
     plannedBy[occurrence.cat] = (plannedBy[occurrence.cat] || 0) + occurrence.amount;
     if (occurrence.subgroupId) plannedSubgroups[occurrence.subgroupId] = (plannedSubgroups[occurrence.subgroupId] || 0) + occurrence.amount;
-    spent += occurrence.amount;
   }
   return { by, plannedBy, plannedSubgroups, income: r2(income), spent: r2(spent), saved: r2(saved) };
 }
@@ -454,9 +452,9 @@ function groupCard(g, t, p, isIncome, incLeft) {
     const categorySubgroups = catSubgroups(c.id);
     const subs = categorySubgroups.map(s => {
       const actual = r2(S.tx.filter(x => x.date >= p.s && x.date <= p.e && x.subgroupId === s.id && x.cat === c.id).reduce((n, x) => n + (isRefund(x) ? -x.amount : x.amount), 0));
-      const scheduled = t.plannedSubgroups[s.id] || 0, total = r2(actual + scheduled);
+      const scheduled = t.plannedSubgroups[s.id] || 0;
       const subgroupBudget = budgetFor(s, p);
-      return `<div class="subgroup-budget-row"><span class="subgroup-budget-name">${esc(s.name)}${scheduled ? `<span class="small mute subgroup-scheduled">${money(scheduled)} scheduled</span>` : ''}</span><span class="subgroup-budget-amount"><b class="num">${money(total)}</b><span class="mute small num"> / ${subgroupBudget > 0 ? money(subgroupBudget) : 'No budget'}</span></span><button class="icon-btn" data-action="edit-subgroup-budget" data-id="${esc(s.id)}" aria-label="Edit budget for ${esc(s.name)}">${pencil}</button></div>`;
+      return `<div class="subgroup-budget-row"><span class="subgroup-budget-name">${esc(s.name)}${scheduled ? `<span class="small mute subgroup-scheduled">${money(scheduled)} scheduled</span>` : ''}</span><span class="subgroup-budget-amount"><b class="num">${money(actual)}</b><span class="mute small num"> / ${subgroupBudget > 0 ? money(subgroupBudget) : 'No budget'}</span></span><button class="icon-btn" data-action="edit-subgroup-budget" data-id="${esc(s.id)}" aria-label="Edit budget for ${esc(s.name)}">${pencil}</button></div>`;
     }).join('');
     rows += `<div class="cat"><a class="grow category-transactions-link" href="?tab=tx&amp;category=${encodeURIComponent(c.id)}" data-action="cat-tx" data-id="${esc(c.id)}">
       <div class="${a || b ? '' : 'mute'}"><span class="dot category-dot" style="background:${g.color}"></span>${esc(c.name)}${planned ? `<span class="small mute subgroup-scheduled">${money(planned)} scheduled</span>` : ''}</div>
