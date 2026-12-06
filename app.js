@@ -195,7 +195,7 @@ function period(off) {
     label: sd === 1 ? `${['January','February','March','April','May','June','July','August','September','October','November','December'][s.getMonth()]} ${s.getFullYear()}` : `${dLong(s)} - ${dLong(e)}`,
     tag: MON[e.getMonth()] };
 }
-function debitOrderOccurrences(p) {
+function debitOrderOccurrences(p, includeRecorded = false) {
   const occurrences = [], monthCursor = parseIso(p.s), end = parseIso(p.e);
   monthCursor.setDate(1);
   const activeFromDefault = period(0).s;
@@ -207,7 +207,7 @@ function debitOrderOccurrences(p) {
       const runDate = iso(new Date(month.getFullYear(), month.getMonth(), Math.min(Number(order.day) || 1, lastDay)));
       if (runDate >= p.s && runDate <= p.e && runDate >= start && (!finish || runDate <= finish)) {
         const alreadyRecorded = S.tx.some(t => t.acct === order.acct && t.cat === order.cat && dirOf(t) === 'out' && Math.abs(t.amount - Number(order.amount)) < 0.01 && Math.abs(parseIso(t.date) - parseIso(runDate)) <= 3 * 864e5);
-        if (!alreadyRecorded) occurrences.push({ ...order, date: runDate });
+        if (includeRecorded || !alreadyRecorded) occurrences.push({ ...order, date: runDate });
       }
       month = new Date(month.getFullYear(), month.getMonth() + 1, 1);
     }
@@ -245,19 +245,36 @@ function budgetCycleStart(date) {
   if (start > date) start = new Date(date.getFullYear(), date.getMonth() - 1, startDay);
   return start;
 }
+function nextBudgetCycle(start) {
+  const startDay = Number(S.settings.startDay) || 1;
+  const nominalMonth = start.getDate() < startDay ? start.getMonth() - 1 : start.getMonth();
+  return new Date(start.getFullYear(), nominalMonth + 1, startDay);
+}
+function budgetCycleRange(date) {
+  const start = budgetCycleStart(date), next = nextBudgetCycle(start);
+  const end = new Date(next.getFullYear(), next.getMonth(), next.getDate() - 1);
+  return { s: iso(start), e: iso(end) };
+}
+function scheduledBudget(c, p) {
+  return r2(debitOrderOccurrences(p, true).filter(order =>
+    c.catId ? order.subgroupId === c.id : order.cat === c.id
+  ).reduce((sum, order) => sum + Number(order.amount || 0), 0));
+}
 function budgetForRange(c, p = period(ui.off)) {
-  const rangeStart = parseIso(p.s), rangeEnd = parseIso(p.e), startDay = Number(S.settings.startDay) || 1;
+  const rangeStart = parseIso(p.s), rangeEnd = parseIso(p.e);
   let cursor = budgetCycleStart(rangeStart);
   let expected = 0;
   while (cursor <= rangeEnd) {
-    const nextCycle = new Date(cursor.getFullYear(), cursor.getMonth() + 1, startDay);
+    const nextCycle = nextBudgetCycle(cursor);
     const periodEnd = new Date(nextCycle.getFullYear(), nextCycle.getMonth(), nextCycle.getDate() - 1);
     const overlapStart = rangeStart > cursor ? rangeStart : cursor;
     const overlapEnd = rangeEnd < periodEnd ? rangeEnd : periodEnd;
     if (overlapStart <= overlapEnd) {
       const overlapDays = Math.round((overlapEnd - overlapStart) / 864e5) + 1;
       const periodDays = Math.round((periodEnd - cursor) / 864e5) + 1;
-      expected += budgetFor(c, { s: iso(cursor) }) * overlapDays / periodDays;
+      const budgetShare = budgetFor(c, { s: iso(cursor) }) * overlapDays / periodDays;
+      const scheduled = scheduledBudget(c, { s: iso(overlapStart), e: iso(overlapEnd) });
+      expected += Math.max(budgetShare, scheduled);
     }
     cursor = nextCycle;
   }
@@ -867,10 +884,11 @@ const actions = {
   'edit-budget'(el) {
     const c = cat(el.dataset.id);
     const p = period(ui.off);
-    const editPeriod = ui.dateRange ? { ...p, s: iso(budgetCycleStart(parseIso(p.s))) } : p;
-    openModal(`<h3>${esc(c.name)}</h3><form data-form="budget" data-id="${c.id}"><label for="f-b">Budget per period (R)</label>
-      <input id="f-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${budgetFor(c, editPeriod) || ''}" placeholder="0.00">
-      <div class="small mute" style="margin-top:6px">${ui.dateRange ? `Budget cycle starting ${dLong(parseIso(editPeriod.s))}; the displayed expected budget is prorated across your selected dates.` : `Selected period: ${esc(p.label)}.`}</div>
+    const editPeriod = ui.dateRange ? budgetCycleRange(parseIso(p.s)) : p;
+    const editAmount = Math.max(budgetFor(c, editPeriod), scheduledBudget(c, editPeriod));
+    openModal(`<h3>${esc(c.name)}</h3><form data-form="budget" data-id="${c.id}" data-period-start="${editPeriod.s}"><label for="f-b">Budget per period (R)</label>
+      <input id="f-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${editAmount || ''}" placeholder="0.00">
+      <div class="small mute" style="margin-top:6px">${ui.dateRange ? `Budget cycle ${dLong(parseIso(editPeriod.s))}–${dLong(parseIso(editPeriod.e))}; the display is prorated across your selected dates.` : `Selected period: ${esc(p.label)}.`}${scheduledBudget(c, editPeriod) ? ' Includes scheduled debit orders.' : ''}</div>
       <fieldset class="budget-scope"><legend>Apply this budget to</legend>
         <label><input type="radio" name="scope" value="past"> Previous periods too (retrospective)</label>
         <label><input type="radio" name="scope" value="period" checked> Only this period</label>
@@ -883,11 +901,12 @@ const actions = {
   'edit-subgroup-budget'(el) {
     const s = S.subgroups.find(x => x.id === el.dataset.id); if (!s) return;
     const c = cat(s.catId), p = period(ui.off);
-    const editPeriod = ui.dateRange ? { ...p, s: iso(budgetCycleStart(parseIso(p.s))) } : p;
+    const editPeriod = ui.dateRange ? budgetCycleRange(parseIso(p.s)) : p;
+    const editAmount = Math.max(budgetFor(s, editPeriod), scheduledBudget(s, editPeriod));
     openModal(`<h3>${esc(s.name)} budget</h3><div class="small mute">Subcategory of ${esc(c ? c.name : 'category')}. Actual spending also counts towards the parent category.</div>
-      <form data-form="subgroup-budget" data-id="${esc(s.id)}"><label for="f-sub-b">Budget per period (R)</label>
-      <input id="f-sub-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${budgetFor(s, editPeriod) || ''}" placeholder="0.00">
-      <div class="small mute" style="margin-top:6px">${ui.dateRange ? `Budget cycle starting ${dLong(parseIso(editPeriod.s))}; the displayed expected budget is prorated across your selected dates.` : `Selected period: ${esc(p.label)}.`}</div>
+      <form data-form="subgroup-budget" data-id="${esc(s.id)}" data-period-start="${editPeriod.s}"><label for="f-sub-b">Budget per period (R)</label>
+      <input id="f-sub-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${editAmount || ''}" placeholder="0.00">
+      <div class="small mute" style="margin-top:6px">${ui.dateRange ? `Budget cycle ${dLong(parseIso(editPeriod.s))}–${dLong(parseIso(editPeriod.e))}; the display is prorated across your selected dates.` : `Selected period: ${esc(p.label)}.`}${scheduledBudget(s, editPeriod) ? ' Includes scheduled debit orders.' : ''}</div>
       <fieldset class="budget-scope"><legend>Apply this budget to</legend>
         <label><input type="radio" name="scope" value="past"> Previous periods too (retrospective)</label>
         <label><input type="radio" name="scope" value="period" checked> Only this period</label>
@@ -1433,11 +1452,11 @@ document.addEventListener('submit', async e => {
     const amount = d.budget === '' ? 0 : Number(d.budget), s = S.subgroups.find(x => x.id === id);
     if (!s) return alert('This subcategory no longer exists.');
     if (!Number.isFinite(amount) || amount < 0) return alert('Enter a valid budget amount.');
-    setBudget(s, r2(amount), period(ui.off), d.scope || 'period');
+    setBudget(s, r2(amount), { ...period(ui.off), s: f.dataset.periodStart || period(ui.off).s }, d.scope || 'period');
   } else if (f.dataset.form === 'budget') {
     const amount = d.budget === '' ? 0 : Number(d.budget);
     if (!Number.isFinite(amount) || amount < 0) return alert('Enter a valid budget amount.');
-    setBudget(cat(id), r2(amount), period(ui.off), d.scope || 'period');
+    setBudget(cat(id), r2(amount), { ...period(ui.off), s: f.dataset.periodStart || period(ui.off).s }, d.scope || 'period');
   }
   else if (f.dataset.form === 'group') {
     const name = d.name.trim(); if (!name) return;
