@@ -132,7 +132,7 @@ function isoFromDateInput(value) {
   if (BudgetCore.validIsoDate(normalized)) return normalized;
   const match = normalized.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (!match) return '';
-  const isoDate = `${match[3]}-${match[2]}-${match[1]}`;
+  const isoDate = `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`;
   return BudgetCore.validIsoDate(isoDate) ? isoDate : '';
 }
 function dateControl(id, name, value, required = false) {
