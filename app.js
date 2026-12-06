@@ -609,12 +609,12 @@ function txForm(id) {
   const type = t ? (['income', 'loan', 'transfer'].includes(typeOf(t.cat)) ? typeOf(t.cat) : 'expense') : 'expense';
   const types = [['expense', 'Expense'], ['income', 'Income'], ['loan', 'Loan'], ['transfer', 'Transfer']];
   const defDate = (() => { const p = period(ui.off); const td = today(); return iso(ui.off === 0 ? td : p.sd); })();
-  const accountOpts = [`<option value="">Not linked to an account</option>`, ...[...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort().map(a => `<option value="${esc(a)}" ${t && t.acct === a ? 'selected' : ''}>${esc(a)}</option>`)].join('');
+  const accountOpts = [`<option value="" ${!t || !t.acct ? 'selected' : ''} disabled>Choose account</option>`, ...[...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort().map(a => `<option value="${esc(a)}" ${t && t.acct === a ? 'selected' : ''}>${esc(a)}</option>`)].join('');
   openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
     <div class="seg" style="width:100%">${types.map(([value, label]) => `<label style="flex:1;margin:0"><input type="radio" name="type" value="${value}" ${type === value ? 'checked' : ''} hidden><span class="segb">${label}</span></label>`).join('')}</div>
     <label for="f-amt">Amount (R)</label><input id="f-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
     <label for="f-date">Date</label><input id="f-date" name="date" type="date" required value="${t ? t.date : defDate}">
-    <label for="f-acct">Account (optional)</label><select id="f-acct" name="acct">${accountOpts}</select><div class="small mute">Link this transaction to an account to update its balance.</div>
+    <label for="f-acct">Account</label><select id="f-acct" name="acct" required>${accountOpts}</select><div class="small mute">Choose where the money was spent or received; this account’s balance will update.</div>
     <label for="f-cat">Category</label><select id="f-cat" name="cat">${catOptions(type, t ? t.cat : null)}</select>
     <label for="f-subgroup">Subgroup (optional)</label><select id="f-subgroup" name="subgroupId">${subgroupOptions(t ? t.cat : '', t && t.subgroupId)}</select>
     <label for="f-note">Description</label><input id="f-note" name="note" type="text" maxlength="120" value="${esc(t ? t.note : '')}">
@@ -865,6 +865,10 @@ const KEYWORD_RULES = [
   [/nedbank - |own account|transfer (to|from)/i, 'Transfers'],
 ];
 function suggestCat(desc, inbound) {
+  // Card settlement entries are account transfers, not a second spending event.
+  // Apply before learned rules so old "Credit card" corrections do not misclassify them again.
+  if (/\bnedcard\b|\ba p o payment\b|\bdiscbank\s*-\s*\d+\b|\b(?:credit|card) payment\b/i.test(desc))
+    return inbound ? 'c_transfers_in' : 'c_transfers_out';
   const okDir = id => {
     const k = cat(id), g = k && grp(k.groupId); if (!g) return false;
     if (g.type === 'loan') return inbound && k.dir === 'in';
