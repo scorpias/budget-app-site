@@ -370,7 +370,7 @@ function budgetView() {
   const bSpend = budgetOf('expense', p), bInc = budgetOf('income', p);
   const hasData = S.tx.length > 0 || S.debitOrders.length > 0;
   const pct = bSpend > 0 ? t.spent / bSpend : 0, pace = p.days ? p.elapsed / p.days : 0;
-  const left = r2(bSpend - t.spent), perDay = left > 0 && p.left > 0 ? left / p.left : 0;
+  const overBudget = r2(Math.max(0, t.spent - bSpend));
   let status, pace_pill, head;
   if (bSpend <= 0) { head = 'Set budgets to track progress'; status = ['Not set', 'amber']; pace_pill = null; }
   else if (t.spent > bSpend) { head = "You've overspent"; status = ['Over budget', 'red']; pace_pill = ['Over pace', 'red']; }
@@ -389,10 +389,14 @@ function budgetView() {
     <div class="big" style="margin:8px 0 6px;font-size:22px">${head}</div>
     <div class="row" style="gap:26px"><div><div class="mute small">Spent</div><b class="num">${money(t.spent)}</b></div><div><div class="mute small">Budget</div><b class="num">${money(bSpend)}</b></div></div></div></div></div>`;
 
-  html += `<div class="grid2"><div class="card"><div class="mute small">${left < 0 ? 'over budget' : 'left on your budget'}</div><div class="big num ${left < 0 ? 'neg' : ''}" style="margin:6px 0">${money(Math.abs(left))}</div>
-    <div class="small ${perDay ? 'pos' : 'mute'}">${perDay ? money(perDay) + ' / day' : '&nbsp;'}</div></div>
-    <div class="card"><div class="mute small">${ui.dateRange ? 'Selected date range' : ui.off === 0 ? 'of your budget period' : ui.off < 0 ? 'past period' : 'upcoming period'}</div><div class="big" style="margin:6px 0">${ui.dateRange || ui.off !== 0 ? p.days : p.left} Days</div>
-    <div class="small mute">${ui.dateRange ? 'in range' : ui.off === 0 ? 'left' : 'in period'}</div></div></div>`;
+  const rangeLabel = ui.dateRange ? 'Selected date range' : ui.off === 0 ? 'Days left' : 'Selected period';
+  const rangeValue = ui.dateRange || ui.off !== 0 ? `${p.days} Days` : `${p.left} Days`;
+  const rangeDetail = ui.dateRange ? `${dLong(p.sd)} – ${dLong(p.ed)}` : ui.off === 0 ? 'in your budget period' : `${dLong(p.sd)} – ${dLong(p.ed)}`;
+  html += `<div class="budget-summary-grid">
+    <div class="card"><div class="mute small">Expected budget</div><div class="big num" style="margin:6px 0">${money(bSpend)}</div><div class="small mute">Total budgeted amount</div></div>
+    <div class="card"><div class="mute small">Over budget</div><div class="big num ${overBudget > 0 ? 'neg' : ''}" style="margin:6px 0">${money(overBudget)}</div><div class="small mute">Spent above expected budget</div></div>
+    <div class="card"><div class="mute small">${rangeLabel}</div><div class="big" style="margin:6px 0">${rangeValue}</div><div class="small mute">${rangeDetail}</div></div>
+  </div>`;
 
   html += `<button type="button" class="card available-card" data-action="available-breakdown" aria-label="Available to spend ${money(available)}. View by account"><span class="small mute">Available to spend · cash balances + unused credit</span><span class="big num ${available < 0 ? 'neg' : 'pos'}" style="margin-top:6px">${money(available)}</span><span class="small mute">View by account →</span></button>`;
 
