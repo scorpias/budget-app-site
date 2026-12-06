@@ -33,9 +33,11 @@ h2{font-size:20px;margin:26px 0 10px}
 .pill.red{background:var(--red-bg);color:var(--red)}.pill.amber{background:var(--amber-bg);color:var(--amber)}
 .pills{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 /* period picker */
-.period{display:flex;align-items:center;justify-content:space-between;background:var(--card);border-radius:99px;padding:6px;margin:0 auto 14px;max-width:340px}
+.period{display:flex;align-items:center;justify-content:space-between;gap:2px;background:var(--card);border-radius:99px;padding:6px;margin:0 auto 14px;max-width:360px}
 .period button{width:36px;height:36px;border-radius:50%;font-size:20px}
-.period .label{font-weight:500;padding:6px 10px;width:auto;border-radius:99px;white-space:nowrap}
+.period .label{flex:1;font-weight:500;padding:6px 8px;width:auto;border-radius:99px;white-space:nowrap}
+.period .date-pick{display:grid;place-items:center;flex:none;width:34px;height:36px;color:var(--mute)}
+.period .date-pick svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 /* rings & bars */
 .ring{width:84px;height:84px;flex:none;position:relative}
 .ring svg{width:100%;height:100%;transform:rotate(-90deg)}

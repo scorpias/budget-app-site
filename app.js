@@ -213,13 +213,13 @@ const groupSum = (g, by) => r2(groupCats(g).reduce((a, c) => a + (by[c.id] || 0)
 const groupBudget = (g, p = period(ui.off)) => r2(groupCats(g).reduce((a, c) => a + budgetFor(c, p), 0));
 
 /* ============ UI state ============ */
-const ui = { tab: 'budget', off: 0, range: 6, open: new Set(['g_income', ...(window.matchMedia('(min-width:900px)').matches ? ['g_transfers'] : [])]), openSubgroups: new Set(), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
+const ui = { tab: 'budget', off: 0, customDate: null, range: 6, open: new Set(['g_income', ...(window.matchMedia('(min-width:900px)').matches ? ['g_transfers'] : [])]), openSubgroups: new Set(), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
 const app = $('#app');
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
 function navigationState() {
   return { budgetApp: true, appDepth: history.state && history.state.budgetApp ? Number(history.state.appDepth) || 0 : 0,
-    tab: ui.tab, off: ui.off, range: ui.range, q: ui.q, fcat: ui.fcat, accountFilter: ui.accountFilter, selectedAccount: ui.selectedAccount, scroll: window.scrollY };
+    tab: ui.tab, off: ui.off, customDate: ui.customDate, range: ui.range, q: ui.q, fcat: ui.fcat, accountFilter: ui.accountFilter, selectedAccount: ui.selectedAccount, scroll: window.scrollY };
 }
 function navigateTab(tab, options = {}) {
   if (tab === ui.tab) return;
@@ -242,7 +242,7 @@ function navigateTab(tab, options = {}) {
 }
 function restoreNavigation(state) {
   if (!state || !state.budgetApp) return;
-  ui.tab = state.tab || 'budget'; ui.off = Number(state.off) || 0;
+  ui.tab = state.tab || 'budget'; ui.off = Number(state.off) || 0; ui.customDate = state.customDate || null;
   ui.range = Number(state.range) || 6; ui.q = state.q || ''; ui.fcat = state.fcat || null; ui.accountFilter = state.accountFilter || null; ui.selectedAccount = state.selectedAccount || null;
   ui.scrollByTab[ui.tab] = Number(state.scroll) || 0;
   render();
@@ -261,8 +261,28 @@ const pencil = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stro
 function periodPicker(p) {
   return `<div class="period"><button data-action="prev" aria-label="Previous period">‹</button>
     <button class="label" data-action="now" title="Back to current period">${esc(p.label)}</button>
+    <button class="date-pick" data-action="custom-date" aria-label="Choose a date" title="Choose a date">${calendarIcon}</button>
     <button data-action="next" aria-label="Next period">›</button></div>`;
 }
+const calendarIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01"/></svg>';
+function periodOffsetForDate(value) {
+  const target = parseIso(value), base = period(0).sd;
+  let offset = (target.getFullYear() - base.getFullYear()) * 12 + target.getMonth() - base.getMonth();
+  const candidate = period(offset), date = iso(target);
+  if (date < candidate.s) offset--;
+  else if (date > candidate.e) offset++;
+  return offset;
+}
+function shiftPeriod(delta) {
+  const oldPeriod = period(ui.off), dayOffset = ui.customDate
+    ? Math.max(0, Math.round((parseIso(ui.customDate) - oldPeriod.sd) / 86400000)) : 0;
+  ui.off += delta;
+  if (ui.customDate) {
+    const nextPeriod = period(ui.off), day = Math.min(dayOffset, nextPeriod.days - 1);
+    ui.customDate = iso(new Date(nextPeriod.sd.getFullYear(), nextPeriod.sd.getMonth(), nextPeriod.sd.getDate() + day));
+  }
+}
+function resetPeriod() { ui.off = 0; ui.customDate = null; }
 function pageBack() { return '<button class="page-back" type="button" data-action="back">← Back</button>'; }
 
 function trendSVG(n) {
@@ -680,7 +700,11 @@ const actions = {
   back() { if (history.state && history.state.budgetApp && Number(history.state.appDepth) > 0) history.back(); else navigateTab('budget'); },
   'available-breakdown'() { availableBreakdown(); },
   'available-account'(el) { closeModal(); ui.selectedAccount = el.dataset.account; navigateTab('accounts', { q: '', resetScroll: true }); },
-  prev() { ui.off--; render(); }, next() { ui.off++; render(); }, now() { ui.off = 0; render(); },
+  prev() { shiftPeriod(-1); render(); }, next() { shiftPeriod(1); render(); }, now() { resetPeriod(); render(); },
+  'custom-date'() {
+    const p = period(ui.off), value = ui.customDate || p.s;
+    openModal(`<h3>Go to date</h3><form data-form="period-date"><label for="period-date-input">Choose a date</label><input id="period-date-input" name="date" type="date" required value="${value}"><div class="small mute">The budget period containing this date will open.</div><button class="btn" type="submit">Go to period</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
+  },
   close: closeModal,
   range(el) { ui.range = +el.dataset.n; render(); },
   toggle(el) { const id = el.dataset.id; ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); el.closest('.group').classList.toggle('open'); },
@@ -790,9 +814,9 @@ const actions = {
     S.subgroups = S.subgroups.filter(s => !catIds.has(s.catId));
     S.cats = S.cats.filter(c => c.groupId !== g.id); S.groups = S.groups.filter(x => x.id !== g.id); save(); closeModal(); render();
   },
-  demo() { if (S.tx.length && !confirm('Add sample transactions to your existing data?')) return; demoData(); save(); ui.tab = 'budget'; ui.off = 0; closeModal(); render(); },
-  'clear-transactions'() { if (!S.tx.length) return toast('There are no transactions to clear'); if (confirm('Clear all transactions and transaction totals? A JSON safety backup will download first. Account balances, opening amounts, debt limits and budgets will be kept.')) { download(`budget-safety-before-clear-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S.tx = []; save(); ui.off = 0; ui.q = ''; ui.fcat = null; ui.accountFilter = null; render(); toast('Safety backup downloaded; transactions cleared'); } },
-  wipe() { if (confirm('Delete ALL data in this browser? A JSON safety backup will download first.') && confirm('Really delete everything?')) { download(`budget-safety-before-delete-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S = defaults(); save(); ui.off = 0; render(); } },
+  demo() { if (S.tx.length && !confirm('Add sample transactions to your existing data?')) return; demoData(); save(); ui.tab = 'budget'; resetPeriod(); closeModal(); render(); },
+  'clear-transactions'() { if (!S.tx.length) return toast('There are no transactions to clear'); if (confirm('Clear all transactions and transaction totals? A JSON safety backup will download first. Account balances, opening amounts, debt limits and budgets will be kept.')) { download(`budget-safety-before-clear-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S.tx = []; save(); resetPeriod(); ui.q = ''; ui.fcat = null; ui.accountFilter = null; render(); toast('Safety backup downloaded; transactions cleared'); } },
+  wipe() { if (confirm('Delete ALL data in this browser? A JSON safety backup will download first.') && confirm('Really delete everything?')) { download(`budget-safety-before-delete-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); S = defaults(); save(); resetPeriod(); render(); } },
   'export-json'() { download(`budget-backup-${iso(today())}.json`, JSON.stringify(S, null, 2), 'application/json'); },
   'export-csv'() {
     const rows = [['Date', 'Type', 'Group', 'Category', 'Subgroup', 'Description', 'Amount']].concat(S.tx.slice().sort((a, b) => a.date.localeCompare(b.date)).map(t => { const c = cat(t.cat), g = c && grp(c.groupId), s = S.subgroups.find(x => x.id === t.subgroupId && x.catId === t.cat); return [t.date, g ? g.type : '', g ? g.name : '', c ? c.name : '', s ? s.name : '', t.note || '', t.amount.toFixed(2)]; }));
@@ -1012,7 +1036,7 @@ function finishImport(review, categories, approved) {
   }
   S.tx.push(...fresh);
   const linked = pairTransfers(approved);
-  save(); ui.tab = 'budget'; ui.off = 0; ui.fcat = null; render();
+  save(); ui.tab = 'budget'; resetPeriod(); ui.fcat = null; render();
   alert(`Imported ${fresh.length} transactions. Linked ${linked} transfer pair${linked === 1 ? '' : 's'} between your accounts (excluded from income and spending).`);
 }
 
@@ -1164,7 +1188,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'q') { ui.q = e.target.value; const p = period(ui.off), q = ui.q.trim().toLowerCase(); let l = S.tx.filter(t => t.date >= p.s && t.date <= p.e); if (ui.tab === 'accounts') l = l.filter(t => t.acct === ui.selectedAccount); if (ui.accountFilter) l = l.filter(t => t.acct === ui.accountFilter); if (ui.fcat) l = l.filter(t => t.cat === ui.fcat); if (q) l = l.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q)); l.sort((a, b) => b.date.localeCompare(a.date)); $('#txlist').innerHTML = txList(l); }
 });
 document.addEventListener('change', e => {
-  if (e.target.id === 'startDay') { S.settings.startDay = +e.target.value; ui.off = 0; save(); render(); }
+  if (e.target.id === 'startDay') { S.settings.startDay = +e.target.value; resetPeriod(); save(); render(); }
   else if (e.target.id === 'account-select') { ui.selectedAccount = e.target.value; ui.q = ''; if (history.state && history.state.budgetApp) history.replaceState(navigationState(), ''); render(); }
 });
 document.addEventListener('submit', async e => {
@@ -1187,6 +1211,10 @@ document.addEventListener('submit', async e => {
     else if (action === 'signup' && !result.data.session) cloudMessage = 'Check your email to confirm the account, then sign in here.';
     else cloudMessage = 'Signed in. Checking your cloud copy…';
     syncPanelRefresh(); return;
+  }
+  if (f.dataset.form === 'period-date') {
+    if (!BudgetCore.validIsoDate(d.date)) return alert('Choose a valid date.');
+    ui.customDate = d.date; ui.off = periodOffsetForDate(d.date); closeModal(); render(); return;
   }
   if (f.dataset.form === 'import-map') {
     if (!pendingImports.length) return alert('Choose the statement files again.');
@@ -1231,7 +1259,7 @@ document.addEventListener('submit', async e => {
       if (!old || !linked || !S.tx.some(x => x.id === linked)) return alert('This transfer pair is incomplete. Please restore a backup or record it again.');
       S.tx = S.tx.filter(x => x.id !== old.id && x.id !== linked);
     }
-    S.tx.push(outgoing, incoming); save(); closeModal(); ui.tab = 'tx'; ui.off = 0; ui.fcat = null; render();
+    S.tx.push(outgoing, incoming); save(); closeModal(); ui.tab = 'tx'; resetPeriod(); ui.fcat = null; render();
     toast(id ? 'Transfer pair updated' : 'Transfer recorded on both accounts'); return;
   }
   if (f.dataset.form === 'tx') {
