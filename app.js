@@ -239,6 +239,30 @@ function budgetFor(c, p = period(ui.off)) {
     .sort((a, b) => a.from.localeCompare(b.from));
   return r2(changes.length ? Number(changes[changes.length - 1].amount) : Number(c.budget) || 0);
 }
+function budgetCycleStart(date) {
+  const startDay = Number(S.settings.startDay) || 1;
+  let start = new Date(date.getFullYear(), date.getMonth(), startDay);
+  if (start > date) start = new Date(date.getFullYear(), date.getMonth() - 1, startDay);
+  return start;
+}
+function budgetForRange(c, p = period(ui.off)) {
+  const rangeStart = parseIso(p.s), rangeEnd = parseIso(p.e), startDay = Number(S.settings.startDay) || 1;
+  let cursor = budgetCycleStart(rangeStart);
+  let expected = 0;
+  while (cursor <= rangeEnd) {
+    const nextCycle = new Date(cursor.getFullYear(), cursor.getMonth() + 1, startDay);
+    const periodEnd = new Date(nextCycle.getFullYear(), nextCycle.getMonth(), nextCycle.getDate() - 1);
+    const overlapStart = rangeStart > cursor ? rangeStart : cursor;
+    const overlapEnd = rangeEnd < periodEnd ? rangeEnd : periodEnd;
+    if (overlapStart <= overlapEnd) {
+      const overlapDays = Math.round((overlapEnd - overlapStart) / 864e5) + 1;
+      const periodDays = Math.round((periodEnd - cursor) / 864e5) + 1;
+      expected += budgetFor(c, { s: iso(cursor) }) * overlapDays / periodDays;
+    }
+    cursor = nextCycle;
+  }
+  return r2(expected);
+}
 function setBudget(c, amount, p, scope) {
   const changes = Array.isArray(c.budgetSchedule) ? c.budgetSchedule : [];
   const overrides = c.budgetPeriods && typeof c.budgetPeriods === 'object' ? c.budgetPeriods : {};
@@ -258,9 +282,9 @@ function setBudget(c, amount, p, scope) {
     c.budgetPeriods = { ...overrides, [p.s]: amount };
   }
 }
-const budgetOf = (type, p = period(ui.off)) => r2(S.cats.filter(c => (grpOfCat(c.id) || {}).type === type).reduce((a, c) => a + budgetFor(c, p), 0));
+const budgetOf = (type, p = period(ui.off)) => r2(S.cats.filter(c => (grpOfCat(c.id) || {}).type === type).reduce((a, c) => a + budgetForRange(c, p), 0));
 const groupSum = (g, by) => r2(groupCats(g).reduce((a, c) => a + (by[c.id] || 0), 0));
-const groupBudget = (g, p = period(ui.off)) => r2(groupCats(g).reduce((a, c) => a + budgetFor(c, p), 0));
+const groupBudget = (g, p = period(ui.off)) => r2(groupCats(g).reduce((a, c) => a + budgetForRange(c, p), 0));
 
 /* ============ UI state ============ */
 const ui = { tab: 'budget', off: 0, dateRange: null, calendarMonth: iso(new Date(today().getFullYear(), today().getMonth(), 1)), range: 6, open: new Set(['g_income', ...(window.matchMedia('(min-width:900px)').matches ? ['g_transfers'] : [])]), openSubgroups: new Set(), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
@@ -393,7 +417,8 @@ function budgetView() {
   const rangeValue = ui.dateRange || ui.off !== 0 ? `${p.days} Days` : `${p.left} Days`;
   const rangeDetail = ui.dateRange ? `${dLong(p.sd)} – ${dLong(p.ed)}` : ui.off === 0 ? 'in your budget period' : `${dLong(p.sd)} – ${dLong(p.ed)}`;
   html += `<div class="budget-summary-grid">
-    <div class="card"><div class="mute small">Expected budget</div><div class="big num" style="margin:6px 0">${money(bSpend)}</div><div class="small mute">Total budgeted amount</div></div>
+    <div class="card"><div class="mute small">Expected budget</div><div class="big num" style="margin:6px 0">${money(bSpend)}</div><div class="small mute">Budget for these dates</div></div>
+    <div class="card"><div class="mute small">Spent</div><div class="big num" style="margin:6px 0">${money(t.spent)}</div><div class="small mute">Actual recorded spending</div></div>
     <div class="card"><div class="mute small">Over budget</div><div class="big num ${overBudget > 0 ? 'neg' : ''}" style="margin:6px 0">${money(overBudget)}</div><div class="small mute">Spent above expected budget</div></div>
     <div class="card"><div class="mute small">${rangeLabel}</div><div class="big" style="margin:6px 0">${rangeValue}</div><div class="small mute">${rangeDetail}</div></div>
   </div>`;
@@ -451,13 +476,13 @@ function groupCard(g, t, p, isIncome, incLeft) {
   const sub = isIncome && bud > 0 ? `<div class="small mute">${incLeft > 0 ? money(incLeft) + ' still to receive' : 'Target reached'}</div>` : '';
   let rows = '';
   for (const c of groupCats(g)) {
-    const a = t.by[c.id] || 0, b = budgetFor(c, p), o = !isIncome && b > 0 && a > b;
+    const a = t.by[c.id] || 0, b = budgetForRange(c, p), o = !isIncome && b > 0 && a > b;
     const planned = t.plannedBy[c.id] || 0;
     const categorySubgroups = catSubgroups(c.id);
     const subs = categorySubgroups.map(s => {
       const actual = r2(S.tx.filter(x => x.date >= p.s && x.date <= p.e && x.subgroupId === s.id && x.cat === c.id).reduce((n, x) => n + (isRefund(x) ? -x.amount : x.amount), 0));
       const scheduled = t.plannedSubgroups[s.id] || 0;
-      const subgroupBudget = budgetFor(s, p);
+      const subgroupBudget = budgetForRange(s, p);
       return `<div class="subgroup-budget-row"><span class="subgroup-budget-name">${esc(s.name)}${scheduled ? `<span class="small mute subgroup-scheduled">${money(scheduled)} scheduled</span>` : ''}</span><span class="subgroup-budget-amount"><b class="num">${money(actual)}</b><span class="mute small num"> / ${subgroupBudget > 0 ? money(subgroupBudget) : 'No budget'}</span></span><button class="icon-btn" data-action="edit-subgroup-budget" data-id="${esc(s.id)}" aria-label="Edit budget for ${esc(s.name)}">${pencil}</button></div>`;
     }).join('');
     rows += `<div class="cat"><a class="grow category-transactions-link" href="?tab=tx&amp;category=${encodeURIComponent(c.id)}" data-action="cat-tx" data-id="${esc(c.id)}">
@@ -842,9 +867,10 @@ const actions = {
   'edit-budget'(el) {
     const c = cat(el.dataset.id);
     const p = period(ui.off);
+    const editPeriod = ui.dateRange ? { ...p, s: iso(budgetCycleStart(parseIso(p.s))) } : p;
     openModal(`<h3>${esc(c.name)}</h3><form data-form="budget" data-id="${c.id}"><label for="f-b">Budget per period (R)</label>
-      <input id="f-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${budgetFor(c, p) || ''}" placeholder="0.00">
-      <div class="small mute" style="margin-top:6px">Selected period: ${esc(p.label)}.</div>
+      <input id="f-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${budgetFor(c, editPeriod) || ''}" placeholder="0.00">
+      <div class="small mute" style="margin-top:6px">${ui.dateRange ? `Budget cycle starting ${dLong(parseIso(editPeriod.s))}; the displayed expected budget is prorated across your selected dates.` : `Selected period: ${esc(p.label)}.`}</div>
       <fieldset class="budget-scope"><legend>Apply this budget to</legend>
         <label><input type="radio" name="scope" value="past"> Previous periods too (retrospective)</label>
         <label><input type="radio" name="scope" value="period" checked> Only this period</label>
@@ -857,10 +883,11 @@ const actions = {
   'edit-subgroup-budget'(el) {
     const s = S.subgroups.find(x => x.id === el.dataset.id); if (!s) return;
     const c = cat(s.catId), p = period(ui.off);
+    const editPeriod = ui.dateRange ? { ...p, s: iso(budgetCycleStart(parseIso(p.s))) } : p;
     openModal(`<h3>${esc(s.name)} budget</h3><div class="small mute">Subcategory of ${esc(c ? c.name : 'category')}. Actual spending also counts towards the parent category.</div>
       <form data-form="subgroup-budget" data-id="${esc(s.id)}"><label for="f-sub-b">Budget per period (R)</label>
-      <input id="f-sub-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${budgetFor(s, p) || ''}" placeholder="0.00">
-      <div class="small mute" style="margin-top:6px">Selected period: ${esc(p.label)}.</div>
+      <input id="f-sub-b" name="budget" type="number" inputmode="decimal" step="0.01" min="0" value="${budgetFor(s, editPeriod) || ''}" placeholder="0.00">
+      <div class="small mute" style="margin-top:6px">${ui.dateRange ? `Budget cycle starting ${dLong(parseIso(editPeriod.s))}; the displayed expected budget is prorated across your selected dates.` : `Selected period: ${esc(p.label)}.`}</div>
       <fieldset class="budget-scope"><legend>Apply this budget to</legend>
         <label><input type="radio" name="scope" value="past"> Previous periods too (retrospective)</label>
         <label><input type="radio" name="scope" value="period" checked> Only this period</label>
