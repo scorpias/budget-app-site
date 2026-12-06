@@ -124,8 +124,15 @@ const moneyShort = n => 'R' + Math.round(n).toLocaleString('en-GB');
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const parseIso = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const dShort = d => `${d.getDate()} ${MON[d.getMonth()]}`;
-const dLong = d => `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`;
+const dShort = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+const dLong = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+const dateForInput = value => value ? `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)}` : '';
+function isoFromDateInput(value) {
+  const match = String(value || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return '';
+  const isoDate = `${match[3]}-${match[2]}-${match[1]}`;
+  return BudgetCore.validIsoDate(isoDate) ? isoDate : '';
+}
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
 const today = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); };
 const grp = id => S.groups.find(g => g.id === id);
@@ -165,7 +172,6 @@ function shiftMonthDate(date, offset) {
 function dateLabel(start, end) {
   const a = parseIso(start), b = parseIso(end);
   if (start === end) return dLong(a);
-  if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()) return `${dShort(a)} - ${dLong(b)}`;
   return `${dLong(a)} - ${dLong(b)}`;
 }
 function period(off) {
@@ -181,7 +187,7 @@ function period(off) {
   const days = Math.round((e - s) / 864e5) + 1;
   const elapsed = clamp(Math.round((t - s) / 864e5) + 1, 0, days);
   return { off, s: iso(s), e: iso(e), sd: s, ed: e, days, elapsed, left: days - elapsed,
-    label: sd === 1 ? `${['January','February','March','April','May','June','July','August','September','October','November','December'][s.getMonth()]} ${s.getFullYear()}` : `${dShort(s)} - ${dLong(e)}`,
+    label: sd === 1 ? `${['January','February','March','April','May','June','July','August','September','October','November','December'][s.getMonth()]} ${s.getFullYear()}` : `${dLong(s)} - ${dLong(e)}`,
     tag: MON[e.getMonth()] };
 }
 function debitOrderOccurrences(p) {
@@ -689,8 +695,8 @@ function debitOrderForm(id, startDate) {
   const accounts = accountNames(), defaultStart = startDate || (o && o.startDate) || period(0).s;
   openModal(`<h3>${o ? 'Edit' : 'Add'} debit order</h3><form data-form="debit-order" data-id="${o ? esc(o.id) : ''}">
     <label for="do-name">Name</label><input id="do-name" name="name" required maxlength="60" value="${esc(o ? o.name : '')}" placeholder="e.g. Fibre">
-    <label for="do-start">Start date</label><input id="do-start" name="startDate" type="date" required value="${esc(defaultStart)}">
-    <label for="do-end">End date (optional)</label><input id="do-end" name="endDate" type="date" value="${esc(o && o.endDate || '')}"><div class="small mute">Leave the end date blank if this debit order continues indefinitely.</div>
+    <label for="do-start">Start date (dd/mm/yyyy)</label><input id="do-start" name="startDate" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(defaultStart)}">
+    <label for="do-end">End date (optional, dd/mm/yyyy)</label><input id="do-end" name="endDate" type="text" placeholder="dd/mm/yyyy" value="${dateForInput(o && o.endDate || '')}"><div class="small mute">Leave the end date blank if this debit order continues indefinitely.</div>
     <label for="do-day">Monthly run day</label><input id="do-day" name="day" type="number" min="1" max="31" step="1" required value="${o ? Number(o.day) : Number(defaultStart.slice(-2))}" placeholder="1–31">
     <label for="do-amount">Amount (R)</label><input id="do-amount" name="amount" type="number" min="0.01" step="0.01" required value="${o ? Number(o.amount) : ''}">
     <label for="do-account">From account</label><select id="do-account" name="acct" required><option value="" disabled ${!o || !o.acct ? 'selected' : ''}>Choose account</option>${accounts.map(a => `<option value="${esc(a)}" ${o && o.acct === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
@@ -714,7 +720,7 @@ function txForm(id, defaultDate) {
   openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
     <div class="seg" style="width:100%">${types.map(([value, label]) => `<label style="flex:1;margin:0"><input type="radio" name="type" value="${value}" ${type === value ? 'checked' : ''} hidden><span class="segb">${label}</span></label>`).join('')}</div>
     <label for="f-amt">Amount (R)</label><input id="f-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
-    <label for="f-date">Date</label><input id="f-date" name="date" type="date" required value="${t ? t.date : defDate}">
+    <label for="f-date">Date (dd/mm/yyyy)</label><input id="f-date" name="date" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(t ? t.date : defDate)}">
     <label for="f-acct">Account</label><select id="f-acct" name="acct" required>${accountOpts}</select><div class="small mute">Choose where the money was spent or received; this account’s balance will update.</div>
     <label for="f-cat">Category</label><select id="f-cat" name="cat">${catOptions(type, t ? t.cat : null)}</select>
     <label for="f-subgroup">Subgroup (optional)</label><select id="f-subgroup" name="subgroupId">${subgroupOptions(t ? t.cat : '', t && t.subgroupId)}</select>
@@ -754,7 +760,7 @@ function transferForm(id, defaultDate) {
       <label for="x-from">From account</label><select id="x-from" name="from" required>${opts(from)}</select>
       <label for="x-to">To account</label><select id="x-to" name="to" required>${opts(to)}</select>
       <label for="x-amt">Amount (R)</label><input id="x-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
-      <label for="x-date">Date</label><input id="x-date" name="date" type="date" required value="${date}">
+      <label for="x-date">Date (dd/mm/yyyy)</label><input id="x-date" name="date" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(date)}">
       <label for="x-note">Note (optional)</label><input id="x-note" name="note" maxlength="80" placeholder="e.g. Move money to savings" value="">
       <div class="small mute" style="margin-top:8px">Choose the source and destination accounts. Add or rename accounts in Settings. Both sides are linked automatically.</div>
       <button class="btn" type="submit">${t ? 'Save transfer' : 'Record transfer'}</button>
@@ -771,7 +777,7 @@ const actions = {
   prev() { shiftPeriod(-1); render(); }, next() { shiftPeriod(1); render(); }, now() { resetPeriod(); render(); },
   'custom-date'() {
     const p = period(ui.off), start = ui.dateRange?.start || p.s, end = ui.dateRange?.end || p.e;
-    openModal(`<h3>Choose date range</h3><form data-form="date-range"><label for="range-start">From</label><input id="range-start" name="start" type="date" required value="${start}"><label for="range-end">To</label><input id="range-end" name="end" type="date" required value="${end}"><div class="small mute">The selected range filters budget totals, transactions and reports. Previous/next shifts both dates by a month.</div><button class="btn" type="submit">Show date range</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
+    openModal(`<h3>Choose date range</h3><form data-form="date-range"><label for="range-start">From (dd/mm/yyyy)</label><input id="range-start" name="start" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(start)}"><label for="range-end">To (dd/mm/yyyy)</label><input id="range-end" name="end" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(end)}"><div class="small mute">The selected range filters budget totals, transactions and reports. Previous/next shifts both dates by a month.</div><button class="btn" type="submit">Show date range</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
   },
   'calendar-add'(el) { openCalendarActions(el.dataset.date); },
   'calendar-add-tx'(el) { const date = el.dataset.date; closeModal(); txForm(null, date); },
@@ -798,7 +804,7 @@ const actions = {
     <label for="account-name">Account name</label><input id="account-name" name="name" maxlength="60" required value="${esc(name)}">
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" name="isDebt" style="width:auto" ${cfg.isDebt ? 'checked' : ''}> Track this as a debt account</label>
     <label for="opening-balance">${cfg.asOf ? 'Current balance' : 'Opening balance'} (negative for debt)</label><input id="opening-balance" name="openingBalance" type="number" step="0.01" value="${Number(cfg.openingBalance) || 0}" placeholder="e.g. -25000">
-    <label for="opening-date">Balance is as at end of</label><input id="opening-date" name="asOf" type="date" value="${esc(cfg.asOf || iso(today()))}">
+    <label for="opening-date">Balance is as at end of (dd/mm/yyyy)</label><input id="opening-date" name="asOf" type="text" placeholder="dd/mm/yyyy" value="${dateForInput(cfg.asOf || iso(today()))}">
     <label for="allowed-debt">Allowed debt limit (R)</label><input id="allowed-debt" name="allowedDebt" type="number" min="0" step="0.01" value="${cfg.isDebt && Number(cfg.allowedDebt) ? Number(cfg.allowedDebt) : ''}" placeholder="e.g. 50000">
     <div class="small mute">This is the closing balance for the selected date. Transactions dated after it update the balance; transactions on that date are already included in this amount. For debt accounts, keep the balance negative; the allowed debt limit is separate.</div>
     <button class="btn" type="submit">Save account</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`); },
@@ -1292,7 +1298,8 @@ document.addEventListener('submit', async e => {
     syncPanelRefresh(); return;
   }
   if (f.dataset.form === 'date-range') {
-    if (!BudgetCore.validIsoDate(d.start) || !BudgetCore.validIsoDate(d.end)) return alert('Choose valid start and end dates.');
+    d.start = isoFromDateInput(d.start); d.end = isoFromDateInput(d.end);
+    if (!BudgetCore.validIsoDate(d.start) || !BudgetCore.validIsoDate(d.end)) return alert('Enter both dates as dd/mm/yyyy.');
     if (d.end < d.start) return alert('The end date must be on or after the start date.');
     ui.dateRange = { start: d.start, end: d.end }; ui.off = 0; closeModal(); if (history.state?.budgetApp) history.replaceState(navigationState(), ''); render(); return;
   }
@@ -1314,7 +1321,8 @@ document.addEventListener('submit', async e => {
     if (index < 0) { S.accounts.push(oldName); index = S.accounts.length - 1; }
     if (S.accounts.some((a, i) => i !== index && a.toLowerCase() === name.toLowerCase())) return alert('That account name already exists.');
     const isDebt = d.isDebt === 'on', openingBalance = d.openingBalance === '' ? 0 : r2(Number(d.openingBalance)), allowedDebt = d.allowedDebt === '' ? 0 : r2(Number(d.allowedDebt));
-    if (!BudgetCore.validIsoDate(d.asOf)) return alert('Choose a valid balance date.');
+    d.asOf = isoFromDateInput(d.asOf);
+    if (!BudgetCore.validIsoDate(d.asOf)) return alert('Enter the balance date as dd/mm/yyyy.');
     if (isDebt && openingBalance > 0) return alert('Enter debt as a negative opening balance, for example -25000.');
     if (allowedDebt < 0 || !Number.isFinite(openingBalance) || !Number.isFinite(allowedDebt)) return alert('Enter valid amounts.');
     S.accounts[index] = name;
@@ -1328,8 +1336,10 @@ document.addEventListener('submit', async e => {
     save(); closeModal(); render(); return;
   }
   if (f.dataset.form === 'transfer') {
+    d.date = isoFromDateInput(d.date);
     const amount = r2(parseFloat(d.amount)), from = cleanAccount(d.from), to = cleanAccount(d.to);
-    if (!(amount > 0) || !d.date || !from || !to) return;
+    if (!d.date) return alert('Enter the transaction date as dd/mm/yyyy.');
+    if (!(amount > 0) || !from || !to) return;
     if (from.toLowerCase() === to.toLowerCase()) return alert('Choose two different accounts.');
     const note = String(d.note || '').trim().slice(0, 80), oid = uid(), iid = uid();
     const outgoing = { id: oid, date: d.date, amount, cat: 'c_transfers_out', dir: 'out', acct: from, note: `Transfer to ${to}${note ? ' · ' + note : ''}`, link: iid };
@@ -1343,7 +1353,8 @@ document.addEventListener('submit', async e => {
     toast(id ? 'Transfer pair updated' : 'Transfer recorded on both accounts'); return;
   }
   if (f.dataset.form === 'tx') {
-    const amount = r2(parseFloat(d.amount)); if (!(amount > 0) || !d.date || !d.cat) return;
+    d.date = isoFromDateInput(d.date);
+    const amount = r2(parseFloat(d.amount)); if (!d.date) return alert('Enter the transaction date as dd/mm/yyyy.'); if (!(amount > 0) || !d.cat) return;
     const note = (d.note || '').trim();
     const kc = cat(d.cat), dir = typeOf(d.cat) === 'income' ? 'in' : kc && kc.dir ? kc.dir : d.refund ? 'in' : 'out';
     const subgroup = S.subgroups.find(s => s.id === d.subgroupId && s.catId === d.cat);
@@ -1356,6 +1367,7 @@ document.addEventListener('submit', async e => {
     } else S.tx.push({ id: uid(), amount, date: d.date, cat: d.cat, note, dir, ...(d.acct ? { acct: d.acct } : {}), ...(subgroup ? { subgroupId: subgroup.id } : {}) });
     if (note) S.rules[norm(note)] = d.cat;
   } else if (f.dataset.form === 'debit-order') {
+    d.startDate = isoFromDateInput(d.startDate); d.endDate = d.endDate ? isoFromDateInput(d.endDate) : '';
     const name = String(d.name || '').trim().slice(0, 60), amount = r2(Number(d.amount)), day = Number(d.day), c = cat(d.cat);
     if (!name || !BudgetCore.validIsoDate(d.startDate) || (d.endDate && !BudgetCore.validIsoDate(d.endDate)) || (d.endDate && d.endDate < d.startDate)) return alert('Enter a valid name and date range.');
     if (!Number.isInteger(day) || day < 1 || day > 31 || !(amount > 0) || !d.acct || !accountNames().includes(d.acct) || !c || typeOf(c.id) !== 'expense') return alert('Choose a valid monthly day, amount, account and spending category.');
