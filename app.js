@@ -607,7 +607,7 @@ function simBox(t) {
 function txForm(id) {
   const t = id ? S.tx.find(x => x.id === id) : null;
   const type = t ? (['income', 'loan', 'transfer'].includes(typeOf(t.cat)) ? typeOf(t.cat) : 'expense') : 'expense';
-  const types = [['expense', 'Expense'], ['income', 'Income'], ['loan', 'Loan'], ...(type === 'transfer' ? [['transfer', 'Transfer']] : [])];
+  const types = [['expense', 'Expense'], ['income', 'Income'], ['loan', 'Loan'], ['transfer', 'Transfer']];
   const defDate = (() => { const p = period(ui.off); const td = today(); return iso(ui.off === 0 ? td : p.sd); })();
   const accountOpts = [`<option value="">Not linked to an account</option>`, ...[...new Set([...(S.accounts || []), ...S.tx.map(x => x.acct).filter(Boolean)])].sort().map(a => `<option value="${esc(a)}" ${t && t.acct === a ? 'selected' : ''}>${esc(a)}</option>`)].join('');
   openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
