@@ -417,7 +417,7 @@ function budgetView() {
   const rangeValue = ui.dateRange || ui.off !== 0 ? `${p.days} Days` : `${p.left} Days`;
   const rangeDetail = ui.dateRange ? `${dLong(p.sd)} – ${dLong(p.ed)}` : ui.off === 0 ? 'in your budget period' : `${dLong(p.sd)} – ${dLong(p.ed)}`;
   html += `<div class="budget-summary-grid">
-    <div class="card"><div class="mute small">Expected budget</div><div class="big num" style="margin:6px 0">${money(bSpend)}</div><div class="small mute">Budget for these dates</div></div>
+    <div class="card"><div class="mute small">Expected budget</div><div class="big num budget-expected-value" style="margin:6px 0">${money(bSpend)}</div><div class="small mute">Budget for these dates</div></div>
     <div class="card"><div class="mute small">Spent</div><div class="big num" style="margin:6px 0">${money(t.spent)}</div><div class="small mute">Actual recorded spending</div></div>
     <div class="card"><div class="mute small">Over budget</div><div class="big num ${overBudget > 0 ? 'neg' : ''}" style="margin:6px 0">${money(overBudget)}</div><div class="small mute">Spent above expected budget</div></div>
     <div class="card"><div class="mute small">${rangeLabel}</div><div class="big" style="margin:6px 0">${rangeValue}</div><div class="small mute">${rangeDetail}</div></div>

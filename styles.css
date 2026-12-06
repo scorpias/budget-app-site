@@ -30,6 +30,7 @@ h2{font-size:20px;margin:26px 0 10px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}.grid2 .card{margin:0}
 .budget-summary-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:12px}
 .budget-summary-grid .card{margin:0}
+.budget-expected-value{color:#4f8ee8}
 .big{font-size:26px;font-weight:600;letter-spacing:-.01em}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:4px 11px;border-radius:99px;background:var(--green-bg);color:var(--green-d)}
 .pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
