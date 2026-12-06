@@ -155,6 +155,24 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
 .debit-order-row{display:flex;align-items:center;gap:10px;padding:15px 0;border-bottom:1px solid var(--line)}
 .debit-order-row:last-child{border-bottom:0}
 .debit-order-detail{display:flex;flex-direction:column;align-items:flex-end;gap:2px;white-space:nowrap}
+.subgroup-scheduled{color:var(--mute);font-size:12px;margin-left:6px}
+.calendar-title{align-items:flex-start;gap:14px;flex-wrap:wrap}
+.calendar-nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.calendar-nav b{min-width:132px;text-align:center}
+.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.calendar-weekday{padding:9px 6px;text-align:center;background:var(--card);color:var(--mute);font-size:12px;font-weight:600}
+.calendar-day{min-width:0;min-height:104px;background:var(--card);padding:6px;overflow:hidden}
+.calendar-day.outside{background:color-mix(in srgb,var(--track) 42%,var(--card))}
+.calendar-day.today{box-shadow:inset 0 0 0 2px var(--green)}
+.calendar-day-head{display:flex;align-items:center;justify-content:space-between;gap:3px;font-size:13px;font-weight:600}
+.calendar-day-head button{width:25px;height:25px;border-radius:50%;background:var(--green-bg);color:var(--green-d);font-size:18px;line-height:1}
+.calendar-events{display:flex;flex-direction:column;gap:3px;margin-top:5px}
+.calendar-event{display:block;width:100%;padding:3px 5px;border-radius:6px;background:var(--green-bg);color:var(--green-d);text-align:left;font-size:11px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.calendar-event.out{background:var(--red-bg);color:var(--red)}
+.calendar-event.scheduled{background:var(--amber-bg);color:var(--amber)}
+.calendar-more{font-size:10px;color:var(--mute);padding-left:4px}
+.calendar-hint{margin:10px 2px}
+@media(max-width:520px){.calendar-grid{gap:1px}.calendar-day{min-height:76px;padding:3px}.calendar-weekday{padding:6px 2px;font-size:10px}.calendar-day-head{font-size:11px}.calendar-day-head button{width:21px;height:21px}.calendar-event{font-size:9px;padding:3px 4px}.calendar-more{font-size:9px}.calendar-nav{gap:4px}.calendar-nav .btn.sm{padding:7px 9px}}
 .icon-btn{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:10px;color:var(--mute)}
 .icon-btn:hover{background:var(--track)}
 .icon-btn svg{width:18px;height:18px}

@@ -158,7 +158,23 @@ function similarTx(t) {
 function toast(msg) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg; document.body.appendChild(d); setTimeout(() => d.remove(), 3500); }
 
 /* ============ Budget periods ============ */
+function shiftMonthDate(date, offset) {
+  const day = date.getDate(), target = new Date(date.getFullYear(), date.getMonth() + offset, 1);
+  return new Date(target.getFullYear(), target.getMonth(), Math.min(day, new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate()));
+}
+function dateLabel(start, end) {
+  const a = parseIso(start), b = parseIso(end);
+  if (start === end) return dLong(a);
+  if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()) return `${dShort(a)} - ${dLong(b)}`;
+  return `${dLong(a)} - ${dLong(b)}`;
+}
 function period(off) {
+  if (ui.dateRange) {
+    const start = shiftMonthDate(parseIso(ui.dateRange.start), off), end = shiftMonthDate(parseIso(ui.dateRange.end), off);
+    const s = iso(start), e = iso(end), days = Math.round((end - start) / 864e5) + 1, t = today();
+    const elapsed = t < start ? 0 : t > end ? days : clamp(Math.round((t - start) / 864e5) + 1, 0, days);
+    return { off, s, e, sd: start, ed: end, days, elapsed, left: days - elapsed, label: dateLabel(s, e), tag: MON[end.getMonth()] };
+  }
   const t = today(), sd = S.settings.startDay;
   let m = t.getMonth(); if (t.getDate() < sd) m--;
   const s = new Date(t.getFullYear(), m + off, sd), e = new Date(t.getFullYear(), m + off + 1, sd - 1);
@@ -168,8 +184,27 @@ function period(off) {
     label: sd === 1 ? `${['January','February','March','April','May','June','July','August','September','October','November','December'][s.getMonth()]} ${s.getFullYear()}` : `${dShort(s)} - ${dLong(e)}`,
     tag: MON[e.getMonth()] };
 }
+function debitOrderOccurrences(p) {
+  const occurrences = [], monthCursor = parseIso(p.s), end = parseIso(p.e);
+  monthCursor.setDate(1);
+  const activeFromDefault = period(0).s;
+  for (const order of S.debitOrders || []) {
+    const start = order.startDate || activeFromDefault, finish = order.endDate || '';
+    let month = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
+    while (month <= end) {
+      const lastDay = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+      const runDate = iso(new Date(month.getFullYear(), month.getMonth(), Math.min(Number(order.day) || 1, lastDay)));
+      if (runDate >= p.s && runDate <= p.e && runDate >= start && (!finish || runDate <= finish)) {
+        const alreadyRecorded = S.tx.some(t => t.acct === order.acct && t.cat === order.cat && dirOf(t) === 'out' && Math.abs(t.amount - Number(order.amount)) < 0.01 && Math.abs(parseIso(t.date) - parseIso(runDate)) <= 3 * 864e5);
+        if (!alreadyRecorded) occurrences.push({ ...order, date: runDate });
+      }
+      month = new Date(month.getFullYear(), month.getMonth() + 1, 1);
+    }
+  }
+  return occurrences;
+}
 function totals(p) {
-  const by = {}; let income = 0, spent = 0, saved = 0;
+  const by = {}, plannedBy = {}, plannedSubgroups = {}; let income = 0, spent = 0, saved = 0;
   for (const t of S.tx) {
     if (t.date < p.s || t.date > p.e) continue;
     const v = isRefund(t) ? -t.amount : t.amount;
@@ -177,7 +212,13 @@ function totals(p) {
     const ty = typeOf(t.cat);
     if (ty === 'income') income += v; else if (ty === 'savings') saved += v; else if (ty === 'expense') spent += v;
   }
-  return { by, income: r2(income), spent: r2(spent), saved: r2(saved) };
+  for (const occurrence of debitOrderOccurrences(p)) {
+    by[occurrence.cat] = (by[occurrence.cat] || 0) + occurrence.amount;
+    plannedBy[occurrence.cat] = (plannedBy[occurrence.cat] || 0) + occurrence.amount;
+    if (occurrence.subgroupId) plannedSubgroups[occurrence.subgroupId] = (plannedSubgroups[occurrence.subgroupId] || 0) + occurrence.amount;
+    spent += occurrence.amount;
+  }
+  return { by, plannedBy, plannedSubgroups, income: r2(income), spent: r2(spent), saved: r2(saved) };
 }
 const groupCats = g => S.cats.filter(c => c.groupId === g.id);
 const catSubgroups = id => S.subgroups.filter(s => s.catId === id);
@@ -213,13 +254,13 @@ const groupSum = (g, by) => r2(groupCats(g).reduce((a, c) => a + (by[c.id] || 0)
 const groupBudget = (g, p = period(ui.off)) => r2(groupCats(g).reduce((a, c) => a + budgetFor(c, p), 0));
 
 /* ============ UI state ============ */
-const ui = { tab: 'budget', off: 0, customDate: null, range: 6, open: new Set(['g_income', ...(window.matchMedia('(min-width:900px)').matches ? ['g_transfers'] : [])]), openSubgroups: new Set(), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
+const ui = { tab: 'budget', off: 0, dateRange: null, calendarMonth: iso(new Date(today().getFullYear(), today().getMonth(), 1)), range: 6, open: new Set(['g_income', ...(window.matchMedia('(min-width:900px)').matches ? ['g_transfers'] : [])]), openSubgroups: new Set(), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
 const app = $('#app');
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
 function navigationState() {
   return { budgetApp: true, appDepth: history.state && history.state.budgetApp ? Number(history.state.appDepth) || 0 : 0,
-    tab: ui.tab, off: ui.off, customDate: ui.customDate, range: ui.range, q: ui.q, fcat: ui.fcat, accountFilter: ui.accountFilter, selectedAccount: ui.selectedAccount, scroll: window.scrollY };
+    tab: ui.tab, off: ui.off, dateRange: ui.dateRange, calendarMonth: ui.calendarMonth, range: ui.range, q: ui.q, fcat: ui.fcat, accountFilter: ui.accountFilter, selectedAccount: ui.selectedAccount, scroll: window.scrollY };
 }
 function navigateTab(tab, options = {}) {
   if (tab === ui.tab) return;
@@ -242,7 +283,7 @@ function navigateTab(tab, options = {}) {
 }
 function restoreNavigation(state) {
   if (!state || !state.budgetApp) return;
-  ui.tab = state.tab || 'budget'; ui.off = Number(state.off) || 0; ui.customDate = state.customDate || null;
+  ui.tab = state.tab || 'budget'; ui.off = Number(state.off) || 0; ui.dateRange = state.dateRange || null; ui.calendarMonth = state.calendarMonth || ui.calendarMonth;
   ui.range = Number(state.range) || 6; ui.q = state.q || ''; ui.fcat = state.fcat || null; ui.accountFilter = state.accountFilter || null; ui.selectedAccount = state.selectedAccount || null;
   ui.scrollByTab[ui.tab] = Number(state.scroll) || 0;
   render();
@@ -260,29 +301,15 @@ const pencil = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stro
 
 function periodPicker(p) {
   return `<div class="period"><button data-action="prev" aria-label="Previous period">‹</button>
-    <button class="label" data-action="now" title="Back to current period">${esc(p.label)}</button>
-    <button class="date-pick" data-action="custom-date" aria-label="Choose a date" title="Choose a date">${calendarIcon}</button>
+    <button class="label" data-action="now" title="Back to the current budget period">${esc(p.label)}</button>
+    <button class="date-pick" data-action="custom-date" aria-label="Choose a date range" title="Choose a date range">${calendarIcon}</button>
     <button data-action="next" aria-label="Next period">›</button></div>`;
 }
 const calendarIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01"/></svg>';
-function periodOffsetForDate(value) {
-  const target = parseIso(value), base = period(0).sd;
-  let offset = (target.getFullYear() - base.getFullYear()) * 12 + target.getMonth() - base.getMonth();
-  const candidate = period(offset), date = iso(target);
-  if (date < candidate.s) offset--;
-  else if (date > candidate.e) offset++;
-  return offset;
-}
 function shiftPeriod(delta) {
-  const oldPeriod = period(ui.off), dayOffset = ui.customDate
-    ? Math.max(0, Math.round((parseIso(ui.customDate) - oldPeriod.sd) / 86400000)) : 0;
   ui.off += delta;
-  if (ui.customDate) {
-    const nextPeriod = period(ui.off), day = Math.min(dayOffset, nextPeriod.days - 1);
-    ui.customDate = iso(new Date(nextPeriod.sd.getFullYear(), nextPeriod.sd.getMonth(), nextPeriod.sd.getDate() + day));
-  }
 }
-function resetPeriod() { ui.off = 0; ui.customDate = null; }
+function resetPeriod() { ui.off = 0; ui.dateRange = null; }
 function pageBack() { return '<button class="page-back" type="button" data-action="back">← Back</button>'; }
 
 function trendSVG(n) {
@@ -327,7 +354,7 @@ function availableBreakdown() {
 function budgetView() {
   const p = period(ui.off), t = totals(p), prev = totals(period(ui.off - 1));
   const bSpend = budgetOf('expense', p), bInc = budgetOf('income', p);
-  const hasData = S.tx.length > 0;
+  const hasData = S.tx.length > 0 || S.debitOrders.length > 0;
   const pct = bSpend > 0 ? t.spent / bSpend : 0, pace = p.days ? p.elapsed / p.days : 0;
   const left = r2(bSpend - t.spent), perDay = left > 0 && p.left > 0 ? left / p.left : 0;
   let status, pace_pill, head;
@@ -350,8 +377,8 @@ function budgetView() {
 
   html += `<div class="grid2"><div class="card"><div class="mute small">${left < 0 ? 'over budget' : 'left on your budget'}</div><div class="big num ${left < 0 ? 'neg' : ''}" style="margin:6px 0">${money(Math.abs(left))}</div>
     <div class="small ${perDay ? 'pos' : 'mute'}">${perDay ? money(perDay) + ' / day' : '&nbsp;'}</div></div>
-    <div class="card"><div class="mute small">${ui.off === 0 ? 'of your budget period' : ui.off < 0 ? 'past period' : 'upcoming period'}</div><div class="big" style="margin:6px 0">${ui.off === 0 ? p.left : p.days} Days</div>
-    <div class="small mute">${ui.off === 0 ? 'left' : 'in period'}</div></div></div>`;
+    <div class="card"><div class="mute small">${ui.dateRange ? 'Selected date range' : ui.off === 0 ? 'of your budget period' : ui.off < 0 ? 'past period' : 'upcoming period'}</div><div class="big" style="margin:6px 0">${ui.dateRange || ui.off !== 0 ? p.days : p.left} Days</div>
+    <div class="small mute">${ui.dateRange ? 'in range' : ui.off === 0 ? 'left' : 'in period'}</div></div></div>`;
 
   html += `<button type="button" class="card available-card" data-action="available-breakdown" aria-label="Available to spend ${money(available)}. View by account"><span class="small mute">Available to spend · cash balances + unused credit</span><span class="big num ${available < 0 ? 'neg' : 'pos'}" style="margin-top:6px">${money(available)}</span><span class="small mute">View by account →</span></button>`;
 
@@ -407,14 +434,16 @@ function groupCard(g, t, p, isIncome, incLeft) {
   let rows = '';
   for (const c of groupCats(g)) {
     const a = t.by[c.id] || 0, b = budgetFor(c, p), o = !isIncome && b > 0 && a > b;
+    const planned = t.plannedBy[c.id] || 0;
     const categorySubgroups = catSubgroups(c.id);
     const subs = categorySubgroups.map(s => {
-      const total = r2(S.tx.filter(x => x.date >= p.s && x.date <= p.e && x.subgroupId === s.id && x.cat === c.id).reduce((n, x) => n + (isRefund(x) ? -x.amount : x.amount), 0));
+      const actual = r2(S.tx.filter(x => x.date >= p.s && x.date <= p.e && x.subgroupId === s.id && x.cat === c.id).reduce((n, x) => n + (isRefund(x) ? -x.amount : x.amount), 0));
+      const scheduled = t.plannedSubgroups[s.id] || 0, total = r2(actual + scheduled);
       const subgroupBudget = budgetFor(s, p);
-      return `<div class="subgroup-budget-row"><span class="subgroup-budget-name">${esc(s.name)}</span><span class="subgroup-budget-amount"><b class="num">${money(total)}</b><span class="mute small num"> / ${subgroupBudget > 0 ? money(subgroupBudget) : 'No budget'}</span></span><button class="icon-btn" data-action="edit-subgroup-budget" data-id="${esc(s.id)}" aria-label="Edit budget for ${esc(s.name)}">${pencil}</button></div>`;
+      return `<div class="subgroup-budget-row"><span class="subgroup-budget-name">${esc(s.name)}${scheduled ? `<span class="small mute subgroup-scheduled">${money(scheduled)} scheduled</span>` : ''}</span><span class="subgroup-budget-amount"><b class="num">${money(total)}</b><span class="mute small num"> / ${subgroupBudget > 0 ? money(subgroupBudget) : 'No budget'}</span></span><button class="icon-btn" data-action="edit-subgroup-budget" data-id="${esc(s.id)}" aria-label="Edit budget for ${esc(s.name)}">${pencil}</button></div>`;
     }).join('');
     rows += `<div class="cat"><button class="grow" style="text-align:left" data-action="cat-tx" data-id="${c.id}">
-      <div class="${a || b ? '' : 'mute'}"><span class="dot category-dot" style="background:${g.color}"></span>${esc(c.name)}</div>
+      <div class="${a || b ? '' : 'mute'}"><span class="dot category-dot" style="background:${g.color}"></span>${esc(c.name)}${planned ? `<span class="small mute subgroup-scheduled">${money(planned)} scheduled</span>` : ''}</div>
       ${b > 0 ? `<div class="bar"><i style="--bar-color:${g.color};width:${clamp(a / b, 0, 1) * 100}%"></i></div>` : ''}</button>
       <div style="text-align:right">${b > 0 || a > 0 ? `<b class="num">${money(a)}</b>${b > 0 ? `<span class="mute small num"> / ${money(b)}</span>` : ''}` : `<span class="setbudget">Set budget</span>`}</div>
       <button class="edit" data-action="edit-budget" data-id="${c.id}" aria-label="Edit budget for ${esc(c.name)}">${pencil}</button></div>`;
@@ -495,11 +524,48 @@ function debitOrdersView() {
   const orders = S.debitOrders.slice().sort((a, b) => Number(a.day) - Number(b.day) || a.name.localeCompare(b.name));
   const rows = orders.map(o => {
     const c = cat(o.cat), sub = S.subgroups.find(s => s.id === o.subgroupId);
-    return `<div class="debit-order-row"><div class="grow"><b>${esc(o.name)}</b><div class="small mute">${esc(c ? c.name : 'Category missing')}${sub ? ` · ${esc(sub.name)}` : ''} · ${esc(o.acct || 'Account not set')}</div></div><div class="debit-order-detail"><span class="small mute">Day ${Number(o.day)}</span><b class="num">${money(o.amount)}</b></div><button class="icon-btn" data-action="edit-debit-order" data-id="${esc(o.id)}" aria-label="Edit ${esc(o.name)}">${pencil}</button><button class="icon-btn neg" data-action="delete-debit-order" data-id="${esc(o.id)}" aria-label="Delete ${esc(o.name)}">×</button></div>`;
+    return `<div class="debit-order-row"><div class="grow"><b>${esc(o.name)}</b><div class="small mute">${esc(c ? c.name : 'Category missing')}${sub ? ` · ${esc(sub.name)}` : ''} · ${esc(o.acct || 'Account not set')}</div><div class="small mute">${esc(o.startDate || 'Current period')} – ${esc(o.endDate || 'Ongoing')}</div></div><div class="debit-order-detail"><span class="small mute">Day ${Number(o.day)}</span><b class="num">${money(o.amount)}</b></div><button class="icon-btn" data-action="edit-debit-order" data-id="${esc(o.id)}" aria-label="Edit ${esc(o.name)}">${pencil}</button><button class="icon-btn neg" data-action="delete-debit-order" data-id="${esc(o.id)}" aria-label="Delete ${esc(o.name)}">×</button></div>`;
   }).join('');
   return `${pageBack()}<div class="row between"><h1>Debit Order</h1><button class="btn sm" data-action="add-debit-order">Add</button></div>
     <div class="small mute" style="margin:-8px 0 14px">Track monthly debit orders and link them to a budget category. Day 29–31 runs on the last day of shorter months.</div>
     <div class="card debit-order-list">${rows || '<div class="empty">No debit orders yet. Add one to track its run date and budget category.</div>'}</div>`;
+}
+
+function openCalendarActions(date) {
+  openModal(`<h3>Add for ${esc(dLong(parseIso(date)))}</h3><div class="small mute">Choose what you want to add on this date.</div>
+    <button class="btn" data-action="calendar-add-tx" data-date="${date}">Income or expense transaction</button>
+    <button class="btn ghost" data-action="calendar-add-transfer" data-date="${date}">Transfer between accounts</button>
+    <button class="btn ghost" data-action="calendar-add-debit-order" data-date="${date}">Recurring debit order</button>
+    <button class="btn ghost" data-action="close">Cancel</button>`);
+}
+function calendarView() {
+  const monthStart = parseIso(ui.calendarMonth), year = monthStart.getFullYear(), month = monthStart.getMonth();
+  const monthEnd = new Date(year, month + 1, 0), monthS = iso(monthStart), monthE = iso(monthEnd);
+  const pad = (monthStart.getDay() + 6) % 7, count = Math.ceil((pad + monthEnd.getDate()) / 7) * 7;
+  const events = new Map();
+  const addEvent = (date, html) => events.set(date, [...(events.get(date) || []), html]);
+  for (const t of S.tx.filter(x => x.date >= monthS && x.date <= monthE)) {
+    const c = cat(t.cat), label = t.note || (c && c.name) || 'Transaction';
+    const sign = dirOf(t) === 'in' ? '+' : '−';
+    addEvent(t.date, `<button class="calendar-event ${dirOf(t) === 'in' ? 'in' : 'out'}" data-action="edit-tx" data-id="${esc(t.id)}" title="${esc(label)} · ${esc(t.acct || 'No account')}">${esc(sign + money(t.amount))} ${esc(label)}</button>`);
+  }
+  for (const o of debitOrderOccurrences({ s: monthS, e: monthE })) {
+    addEvent(o.date, `<button class="calendar-event scheduled" data-action="edit-debit-order" data-id="${esc(o.id)}" title="Scheduled debit order · ${esc(o.acct || '')}">${esc(money(o.amount))} ${esc(o.name)}</button>`);
+  }
+  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div class="calendar-weekday">${d}</div>`).join('');
+  let days = '';
+  for (let i = 0; i < count; i++) {
+    const day = i - pad + 1, inMonth = day > 0 && day <= monthEnd.getDate();
+    if (!inMonth) { days += '<div class="calendar-day outside"></div>'; continue; }
+    const date = iso(new Date(year, month, day)), items = events.get(date) || [];
+    const visible = items.slice(0, 3).join(''), more = items.length > 3 ? `<span class="calendar-more">+${items.length - 3} more</span>` : '';
+    days += `<div class="calendar-day ${date === iso(today()) ? 'today' : ''}" data-calendar-date="${date}">
+      <div class="calendar-day-head"><span>${day}</span><button data-action="calendar-add" data-date="${date}" aria-label="Add item on ${date}">+</button></div>
+      <div class="calendar-events">${visible}${more}</div></div>`;
+  }
+  const heading = monthStart.toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
+  return `${pageBack()}<div class="row between calendar-title"><h1>Calendar</h1><div class="calendar-nav"><button class="btn sm ghost" data-action="calendar-today">Today</button><button class="btn sm ghost" data-action="calendar-prev" aria-label="Previous month">‹</button><b>${esc(heading)}</b><button class="btn sm ghost" data-action="calendar-next" aria-label="Next month">›</button></div></div>
+    <div class="calendar-grid">${weekdays}${days}</div><div class="small mute calendar-hint">Double-click a date to add an item. On mobile, tap +.</div>`;
 }
 
 function reportsView() {
@@ -595,11 +661,11 @@ function settingsView() {
   <div class="small mute" style="text-align:center">App version 14 · Amounts in ZAR. Record amounts as they appear on your statements (VAT-inclusive).</div>`;
 }
 
-const views = { budget: budgetView, tx: txView, accounts: accountsView, 'debit-orders': debitOrdersView, reports: reportsView, settings: settingsView };
+const views = { budget: budgetView, tx: txView, accounts: accountsView, calendar: calendarView, 'debit-orders': debitOrdersView, reports: reportsView, settings: settingsView };
 function render() {
   app.innerHTML = views[ui.tab]();
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
-  $('#fab').style.display = ['settings', 'debit-orders'].includes(ui.tab) ? 'none' : '';
+  $('#fab').style.display = ['settings', 'debit-orders', 'calendar'].includes(ui.tab) ? 'none' : '';
 }
 
 /* ============ Modal ============ */
@@ -616,16 +682,18 @@ function catOptions(type, sel) {
 function subgroupOptions(catId, selected) {
   return `<option value="">No subgroup</option>${catSubgroups(catId).map(s => `<option value="${esc(s.id)}" ${s.id === selected ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}`;
 }
-function debitOrderForm(id) {
+function debitOrderForm(id, startDate) {
   const o = id ? S.debitOrders.find(x => x.id === id) : null;
   const cats = S.cats.filter(c => typeOf(c.id) === 'expense');
   const selectedCat = o && cat(o.cat) ? o.cat : cats[0]?.id || '';
-  const accounts = accountNames();
+  const accounts = accountNames(), defaultStart = startDate || (o && o.startDate) || period(0).s;
   openModal(`<h3>${o ? 'Edit' : 'Add'} debit order</h3><form data-form="debit-order" data-id="${o ? esc(o.id) : ''}">
     <label for="do-name">Name</label><input id="do-name" name="name" required maxlength="60" value="${esc(o ? o.name : '')}" placeholder="e.g. Fibre">
-    <label for="do-day">Monthly run day</label><input id="do-day" name="day" type="number" min="1" max="31" step="1" required value="${o ? Number(o.day) : ''}" placeholder="1–31">
+    <label for="do-start">Start date</label><input id="do-start" name="startDate" type="date" required value="${esc(defaultStart)}">
+    <label for="do-end">End date (optional)</label><input id="do-end" name="endDate" type="date" value="${esc(o && o.endDate || '')}"><div class="small mute">Leave the end date blank if this debit order continues indefinitely.</div>
+    <label for="do-day">Monthly run day</label><input id="do-day" name="day" type="number" min="1" max="31" step="1" required value="${o ? Number(o.day) : Number(defaultStart.slice(-2))}" placeholder="1–31">
     <label for="do-amount">Amount (R)</label><input id="do-amount" name="amount" type="number" min="0.01" step="0.01" required value="${o ? Number(o.amount) : ''}">
-    <label for="do-account">Account (optional)</label><select id="do-account" name="acct"><option value="">Not set</option>${accounts.map(a => `<option value="${esc(a)}" ${o && o.acct === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
+    <label for="do-account">From account</label><select id="do-account" name="acct" required><option value="" disabled ${!o || !o.acct ? 'selected' : ''}>Choose account</option>${accounts.map(a => `<option value="${esc(a)}" ${o && o.acct === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
     <label for="do-cat">Budget category</label><select id="do-cat" name="cat" required>${cats.map(c => `<option value="${esc(c.id)}" ${c.id === selectedCat ? 'selected' : ''}>${esc(grp(c.groupId)?.name || '')} · ${esc(c.name)}</option>`).join('')}</select>
     <label for="do-subgroup">Subgroup (optional)</label><select id="do-subgroup" name="subgroupId">${subgroupOptions(selectedCat, o && o.subgroupId)}</select>
     <button class="btn" type="submit">${o ? 'Save changes' : 'Add debit order'}</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
@@ -637,11 +705,11 @@ function simBox(t) {
   const first = ['c_uncategorised', 'c_other_income'].includes(t.cat);
   return `<label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px;margin-top:14px"><input type="checkbox" name="applyall" style="width:auto" ${first ? 'checked' : ''}> Also apply to ${n} other similar transaction${n === 1 ? '' : 's'} (all periods)</label>`;
 }
-function txForm(id) {
+function txForm(id, defaultDate) {
   const t = id ? S.tx.find(x => x.id === id) : null;
   const type = t ? (['income', 'transfer'].includes(typeOf(t.cat)) ? typeOf(t.cat) : 'expense') : 'expense';
   const types = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']];
-  const defDate = (() => { const p = period(ui.off); const td = today(); return iso(ui.off === 0 ? td : p.sd); })();
+  const defDate = t ? t.date : defaultDate || (() => { const p = period(ui.off); const td = today(); return iso(ui.off === 0 ? td : p.sd); })();
   const accountOpts = [`<option value="" ${!t || !t.acct ? 'selected' : ''} disabled>Choose account</option>`, ...accountNames().map(a => `<option value="${esc(a)}" ${t && t.acct === a ? 'selected' : ''}>${esc(a)}</option>`)].join('');
   openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
     <div class="seg" style="width:100%">${types.map(([value, label]) => `<label style="flex:1;margin:0"><input type="radio" name="type" value="${value}" ${type === value ? 'checked' : ''} hidden><span class="segb">${label}</span></label>`).join('')}</div>
@@ -671,13 +739,13 @@ function addMenu() {
     <div class="small mute" style="margin-top:10px">Transfers are recorded on both accounts and excluded from income and spending.</div>
     <button class="btn ghost" data-action="close">Cancel</button>`);
 }
-function transferForm(id) {
+function transferForm(id, defaultDate) {
   const t = id ? S.tx.find(x => x.id === id) : null;
   const peer = t && t.link ? S.tx.find(x => x.id === t.link) : null;
   const outgoing = t && peer ? (dirOf(t) === 'out' ? t : peer) : null;
   const incoming = t && peer ? (dirOf(t) === 'in' ? t : peer) : null;
   const accounts = accountNames();
-  const date = t ? t.date : iso(today());
+  const date = t ? t.date : defaultDate || iso(today());
   const from = outgoing ? outgoing.acct : accounts[0] || '';
   const to = incoming ? incoming.acct : accounts.find(a => a !== from) || '';
   const opts = selected => accounts.map(a => `<option value="${esc(a)}" ${a === selected ? 'selected' : ''}>${esc(a)}</option>`).join('');
@@ -702,9 +770,16 @@ const actions = {
   'available-account'(el) { closeModal(); ui.selectedAccount = el.dataset.account; navigateTab('accounts', { q: '', resetScroll: true }); },
   prev() { shiftPeriod(-1); render(); }, next() { shiftPeriod(1); render(); }, now() { resetPeriod(); render(); },
   'custom-date'() {
-    const p = period(ui.off), value = ui.customDate || p.s;
-    openModal(`<h3>Go to date</h3><form data-form="period-date"><label for="period-date-input">Choose a date</label><input id="period-date-input" name="date" type="date" required value="${value}"><div class="small mute">The budget period containing this date will open.</div><button class="btn" type="submit">Go to period</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
+    const p = period(ui.off), start = ui.dateRange?.start || p.s, end = ui.dateRange?.end || p.e;
+    openModal(`<h3>Choose date range</h3><form data-form="date-range"><label for="range-start">From</label><input id="range-start" name="start" type="date" required value="${start}"><label for="range-end">To</label><input id="range-end" name="end" type="date" required value="${end}"><div class="small mute">The selected range filters budget totals, transactions and reports. Previous/next shifts both dates by a month.</div><button class="btn" type="submit">Show date range</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
   },
+  'calendar-add'(el) { openCalendarActions(el.dataset.date); },
+  'calendar-add-tx'(el) { const date = el.dataset.date; closeModal(); txForm(null, date); },
+  'calendar-add-transfer'(el) { const date = el.dataset.date; closeModal(); transferForm(null, date); },
+  'calendar-add-debit-order'(el) { const date = el.dataset.date; closeModal(); debitOrderForm(null, date); },
+  'calendar-prev'() { const m = parseIso(ui.calendarMonth); ui.calendarMonth = iso(new Date(m.getFullYear(), m.getMonth() - 1, 1)); render(); },
+  'calendar-next'() { const m = parseIso(ui.calendarMonth); ui.calendarMonth = iso(new Date(m.getFullYear(), m.getMonth() + 1, 1)); render(); },
+  'calendar-today'() { const t = today(); ui.calendarMonth = iso(new Date(t.getFullYear(), t.getMonth(), 1)); render(); },
   close: closeModal,
   range(el) { ui.range = +el.dataset.n; render(); },
   toggle(el) { const id = el.dataset.id; ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); el.closest('.group').classList.toggle('open'); },
@@ -1154,6 +1229,10 @@ function initCloud() {
 }
 
 /* ============ Events ============ */
+document.addEventListener('dblclick', e => {
+  if (ui.tab !== 'calendar' || e.target.closest('button')) return;
+  const day = e.target.closest('.calendar-day[data-calendar-date]'); if (day) openCalendarActions(day.dataset.calendarDate);
+});
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-action]'); if (el) { const f = actions[el.dataset.action]; if (f) { e.preventDefault(); f(el); } return; }
   const tab = e.target.closest('[data-tab]'); if (tab) navigateTab(tab.dataset.tab);
@@ -1212,9 +1291,10 @@ document.addEventListener('submit', async e => {
     else cloudMessage = 'Signed in. Checking your cloud copy…';
     syncPanelRefresh(); return;
   }
-  if (f.dataset.form === 'period-date') {
-    if (!BudgetCore.validIsoDate(d.date)) return alert('Choose a valid date.');
-    ui.customDate = d.date; ui.off = periodOffsetForDate(d.date); closeModal(); render(); return;
+  if (f.dataset.form === 'date-range') {
+    if (!BudgetCore.validIsoDate(d.start) || !BudgetCore.validIsoDate(d.end)) return alert('Choose valid start and end dates.');
+    if (d.end < d.start) return alert('The end date must be on or after the start date.');
+    ui.dateRange = { start: d.start, end: d.end }; ui.off = 0; closeModal(); if (history.state?.budgetApp) history.replaceState(navigationState(), ''); render(); return;
   }
   if (f.dataset.form === 'import-map') {
     if (!pendingImports.length) return alert('Choose the statement files again.');
@@ -1277,9 +1357,10 @@ document.addEventListener('submit', async e => {
     if (note) S.rules[norm(note)] = d.cat;
   } else if (f.dataset.form === 'debit-order') {
     const name = String(d.name || '').trim().slice(0, 60), amount = r2(Number(d.amount)), day = Number(d.day), c = cat(d.cat);
-    if (!name || !Number.isInteger(day) || day < 1 || day > 31 || !(amount > 0) || !c || typeOf(c.id) !== 'expense') return alert('Enter a name, valid monthly day, amount and spending category.');
+    if (!name || !BudgetCore.validIsoDate(d.startDate) || (d.endDate && !BudgetCore.validIsoDate(d.endDate)) || (d.endDate && d.endDate < d.startDate)) return alert('Enter a valid name and date range.');
+    if (!Number.isInteger(day) || day < 1 || day > 31 || !(amount > 0) || !d.acct || !accountNames().includes(d.acct) || !c || typeOf(c.id) !== 'expense') return alert('Choose a valid monthly day, amount, account and spending category.');
     const sub = S.subgroups.find(s => s.id === d.subgroupId && s.catId === c.id);
-    const order = { id: id || uid(), name, day, amount, acct: d.acct || '', cat: c.id, ...(sub ? { subgroupId: sub.id } : {}) };
+    const order = { id: id || uid(), name, day, amount, acct: d.acct, cat: c.id, startDate: d.startDate, ...(d.endDate ? { endDate: d.endDate } : {}), ...(sub ? { subgroupId: sub.id } : {}) };
     if (id) { const i = S.debitOrders.findIndex(x => x.id === id); if (i >= 0) S.debitOrders[i] = order; else S.debitOrders.push(order); }
     else S.debitOrders.push(order);
   } else if (f.dataset.form === 'newsubgroup') {
