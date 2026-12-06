@@ -128,10 +128,15 @@ const dShort = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth
 const dLong = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 const dateForInput = value => value ? `${value.slice(8, 10)}/${value.slice(5, 7)}/${value.slice(0, 4)}` : '';
 function isoFromDateInput(value) {
-  const match = String(value || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const normalized = String(value || '').trim();
+  if (BudgetCore.validIsoDate(normalized)) return normalized;
+  const match = normalized.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (!match) return '';
   const isoDate = `${match[3]}-${match[2]}-${match[1]}`;
   return BudgetCore.validIsoDate(isoDate) ? isoDate : '';
+}
+function dateControl(id, name, value, required = false) {
+  return `<span class="date-control"><input id="${id}" class="date-entry" name="${name}" type="text" inputmode="text" placeholder="dd/mm/yyyy" value="${dateForInput(value)}" ${required ? 'required' : ''}><button class="date-picker-trigger" type="button" data-action="show-date-picker" data-target="${id}" aria-label="Choose ${name} date">${calendarIcon}</button><input class="native-date-picker" id="${id}-picker" data-date-target="${id}" type="date" lang="en-GB" value="${esc(value)}" tabindex="-1" aria-label="Choose ${name} date"></span>`;
 }
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
 const today = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); };
@@ -695,8 +700,8 @@ function debitOrderForm(id, startDate) {
   const accounts = accountNames(), defaultStart = startDate || (o && o.startDate) || period(0).s;
   openModal(`<h3>${o ? 'Edit' : 'Add'} debit order</h3><form data-form="debit-order" data-id="${o ? esc(o.id) : ''}">
     <label for="do-name">Name</label><input id="do-name" name="name" required maxlength="60" value="${esc(o ? o.name : '')}" placeholder="e.g. Fibre">
-    <label for="do-start">Start date (dd/mm/yyyy)</label><input id="do-start" name="startDate" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(defaultStart)}">
-    <label for="do-end">End date (optional, dd/mm/yyyy)</label><input id="do-end" name="endDate" type="text" placeholder="dd/mm/yyyy" value="${dateForInput(o && o.endDate || '')}"><div class="small mute">Leave the end date blank if this debit order continues indefinitely.</div>
+    <label for="do-start">Start date (dd/mm/yyyy)</label>${dateControl('do-start', 'startDate', defaultStart, true)}
+    <label for="do-end">End date (optional, dd/mm/yyyy)</label>${dateControl('do-end', 'endDate', o && o.endDate || '')}<div class="small mute">Leave the end date blank if this debit order continues indefinitely.</div>
     <label for="do-day">Monthly run day</label><input id="do-day" name="day" type="number" min="1" max="31" step="1" required value="${o ? Number(o.day) : Number(defaultStart.slice(-2))}" placeholder="1–31">
     <label for="do-amount">Amount (R)</label><input id="do-amount" name="amount" type="number" min="0.01" step="0.01" required value="${o ? Number(o.amount) : ''}">
     <label for="do-account">From account</label><select id="do-account" name="acct" required><option value="" disabled ${!o || !o.acct ? 'selected' : ''}>Choose account</option>${accounts.map(a => `<option value="${esc(a)}" ${o && o.acct === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
@@ -720,7 +725,7 @@ function txForm(id, defaultDate) {
   openModal(`${t ? '<button class="detail-back" type="button" data-action="close">← Back to transactions</button>' : ''}<h3>${t ? 'Edit' : 'Add'} transaction</h3><form data-form="tx" data-id="${t ? t.id : ''}">
     <div class="seg" style="width:100%">${types.map(([value, label]) => `<label style="flex:1;margin:0"><input type="radio" name="type" value="${value}" ${type === value ? 'checked' : ''} hidden><span class="segb">${label}</span></label>`).join('')}</div>
     <label for="f-amt">Amount (R)</label><input id="f-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
-    <label for="f-date">Date (dd/mm/yyyy)</label><input id="f-date" name="date" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(t ? t.date : defDate)}">
+    <label for="f-date">Date (dd/mm/yyyy)</label>${dateControl('f-date', 'date', t ? t.date : defDate, true)}
     <label for="f-acct">Account</label><select id="f-acct" name="acct" required>${accountOpts}</select><div class="small mute">Choose where the money was spent or received; this account’s balance will update.</div>
     <label for="f-cat">Category</label><select id="f-cat" name="cat">${catOptions(type, t ? t.cat : null)}</select>
     <label for="f-subgroup">Subgroup (optional)</label><select id="f-subgroup" name="subgroupId">${subgroupOptions(t ? t.cat : '', t && t.subgroupId)}</select>
@@ -760,7 +765,7 @@ function transferForm(id, defaultDate) {
       <label for="x-from">From account</label><select id="x-from" name="from" required>${opts(from)}</select>
       <label for="x-to">To account</label><select id="x-to" name="to" required>${opts(to)}</select>
       <label for="x-amt">Amount (R)</label><input id="x-amt" name="amount" type="number" inputmode="decimal" step="0.01" min="0.01" required value="${t ? t.amount : ''}">
-      <label for="x-date">Date (dd/mm/yyyy)</label><input id="x-date" name="date" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(date)}">
+      <label for="x-date">Date (dd/mm/yyyy)</label>${dateControl('x-date', 'date', date, true)}
       <label for="x-note">Note (optional)</label><input id="x-note" name="note" maxlength="80" placeholder="e.g. Move money to savings" value="">
       <div class="small mute" style="margin-top:8px">Choose the source and destination accounts. Add or rename accounts in Settings. Both sides are linked automatically.</div>
       <button class="btn" type="submit">${t ? 'Save transfer' : 'Record transfer'}</button>
@@ -775,9 +780,14 @@ const actions = {
   'available-breakdown'() { availableBreakdown(); },
   'available-account'(el) { closeModal(); ui.selectedAccount = el.dataset.account; navigateTab('accounts', { q: '', resetScroll: true }); },
   prev() { shiftPeriod(-1); render(); }, next() { shiftPeriod(1); render(); }, now() { resetPeriod(); render(); },
+  'show-date-picker'(el) {
+    const picker = document.getElementById(`${el.dataset.target}-picker`);
+    if (!picker) return;
+    try { if (picker.showPicker) picker.showPicker(); else picker.click(); } catch (e) { picker.click(); }
+  },
   'custom-date'() {
     const p = period(ui.off), start = ui.dateRange?.start || p.s, end = ui.dateRange?.end || p.e;
-    openModal(`<h3>Choose date range</h3><form data-form="date-range"><label for="range-start">From (dd/mm/yyyy)</label><input id="range-start" name="start" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(start)}"><label for="range-end">To (dd/mm/yyyy)</label><input id="range-end" name="end" type="text" placeholder="dd/mm/yyyy" required value="${dateForInput(end)}"><div class="small mute">The selected range filters budget totals, transactions and reports. Previous/next shifts both dates by a month.</div><button class="btn" type="submit">Show date range</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
+    openModal(`<h3>Choose date range</h3><form data-form="date-range"><label for="range-start">From (dd/mm/yyyy)</label>${dateControl('range-start', 'start', start, true)}<label for="range-end">To (dd/mm/yyyy)</label>${dateControl('range-end', 'end', end, true)}<div class="small mute">The selected range filters budget totals, transactions and reports. Previous/next shifts both dates by a month.</div><button class="btn" type="submit">Show date range</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
   },
   'calendar-add'(el) { openCalendarActions(el.dataset.date); },
   'calendar-add-tx'(el) { const date = el.dataset.date; closeModal(); txForm(null, date); },
@@ -804,7 +814,7 @@ const actions = {
     <label for="account-name">Account name</label><input id="account-name" name="name" maxlength="60" required value="${esc(name)}">
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" name="isDebt" style="width:auto" ${cfg.isDebt ? 'checked' : ''}> Track this as a debt account</label>
     <label for="opening-balance">${cfg.asOf ? 'Current balance' : 'Opening balance'} (negative for debt)</label><input id="opening-balance" name="openingBalance" type="number" step="0.01" value="${Number(cfg.openingBalance) || 0}" placeholder="e.g. -25000">
-    <label for="opening-date">Balance is as at end of (dd/mm/yyyy)</label><input id="opening-date" name="asOf" type="text" placeholder="dd/mm/yyyy" value="${dateForInput(cfg.asOf || iso(today()))}">
+    <label for="opening-date">Balance is as at end of (dd/mm/yyyy)</label>${dateControl('opening-date', 'asOf', cfg.asOf || iso(today()))}
     <label for="allowed-debt">Allowed debt limit (R)</label><input id="allowed-debt" name="allowedDebt" type="number" min="0" step="0.01" value="${cfg.isDebt && Number(cfg.allowedDebt) ? Number(cfg.allowedDebt) : ''}" placeholder="e.g. 50000">
     <div class="small mute">This is the closing balance for the selected date. Transactions dated after it update the balance; transactions on that date are already included in this amount. For debt accounts, keep the balance negative; the allowed debt limit is separate.</div>
     <button class="btn" type="submit">Save account</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`); },
@@ -1273,7 +1283,11 @@ document.addEventListener('input', e => {
   if (e.target.id === 'q') { ui.q = e.target.value; const p = period(ui.off), q = ui.q.trim().toLowerCase(); let l = S.tx.filter(t => t.date >= p.s && t.date <= p.e); if (ui.tab === 'accounts') l = l.filter(t => t.acct === ui.selectedAccount); if (ui.accountFilter) l = l.filter(t => t.acct === ui.accountFilter); if (ui.fcat) l = l.filter(t => t.cat === ui.fcat); if (q) l = l.filter(t => ((t.note || '') + ' ' + ((cat(t.cat) || {}).name || '') + ' ' + (t.acct || '')).toLowerCase().includes(q) || String(t.amount).includes(q)); l.sort((a, b) => b.date.localeCompare(a.date)); $('#txlist').innerHTML = txList(l); }
 });
 document.addEventListener('change', e => {
-  if (e.target.id === 'startDay') { S.settings.startDay = +e.target.value; resetPeriod(); save(); render(); }
+  if (e.target.matches('[data-date-target]')) {
+    const input = document.getElementById(e.target.dataset.dateTarget);
+    if (input) input.value = dateForInput(e.target.value);
+  }
+  else if (e.target.id === 'startDay') { S.settings.startDay = +e.target.value; resetPeriod(); save(); render(); }
   else if (e.target.id === 'account-select') { ui.selectedAccount = e.target.value; ui.q = ''; if (history.state && history.state.budgetApp) history.replaceState(navigationState(), ''); render(); }
 });
 document.addEventListener('submit', async e => {
