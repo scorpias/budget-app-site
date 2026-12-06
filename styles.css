@@ -85,6 +85,7 @@ h2{font-size:20px;margin:26px 0 10px}
 .group .body{display:none;border-top:1px solid var(--line)}
 .group.open .body{display:block}
 .cat{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line);width:100%;text-align:left}
+.category-transactions-link{display:block;color:inherit;text-decoration:none}
 .cat:last-child{border-bottom:0}
 .subgroup-toggle{display:flex;align-items:center;gap:7px;width:100%;padding:10px 18px 10px 40px;text-align:left;color:var(--green-d);font-size:13px;font-weight:600;border-bottom:1px solid var(--line)}
 .subgroup-chevron{display:inline-block;font-size:18px;line-height:12px;transition:transform .15s}
@@ -100,7 +101,7 @@ h2{font-size:20px;margin:26px 0 10px}
 /* transactions */
 .day{font-size:13px;color:var(--mute);margin:16px 4px 6px;text-transform:uppercase;letter-spacing:.04em}
 .page-back{display:inline-flex;align-items:center;color:var(--green-d);font-size:14px;font-weight:600;padding:6px 0;margin:0 0 2px}
-.tx{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--card);width:100%;text-align:left;border-bottom:1px solid var(--line)}
+.tx{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--card);width:100%;text-align:left;border-bottom:1px solid var(--line);color:inherit;text-decoration:none}
 .tx:first-of-type{border-radius:16px 16px 0 0}.tx:last-child{border-radius:0 0 16px 16px;border-bottom:0}.tx:only-child{border-radius:16px}
 .dot{width:10px;height:10px;border-radius:50%;flex:none}
 .search{width:100%;padding:12px 16px;border-radius:14px;border:1px solid var(--line);background:var(--card);margin-bottom:10px}
@@ -120,10 +121,10 @@ svg text{fill:var(--mute);font-size:11px}
 /* nav / fab */
 .brand{display:none}
 .nav{position:fixed;left:0;right:0;bottom:0;height:calc(var(--nav-h) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);display:flex;justify-content:center;background:var(--card);border-top:1px solid var(--line);z-index:5}
-.nav button{flex:1;max-width:160px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--mute);font-size:12px}
-.nav button.on{color:var(--ink);font-weight:700}
-.nav button{min-width:0;gap:3px;font-size:11px}
-.nav button span{white-space:normal;text-align:center;line-height:1.05}
+.nav a{flex:1;max-width:160px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--mute);font-size:12px;text-decoration:none}
+.nav a.on{color:var(--ink);font-weight:700}
+.nav a{min-width:0;gap:3px;font-size:11px}
+.nav a span{white-space:normal;text-align:center;line-height:1.05}
 .nav svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .fab{position:fixed;right:max(18px,calc(50% - 302px));bottom:calc(var(--nav-h) + 18px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;background:var(--green);color:#fff;font-size:32px;line-height:1;box-shadow:0 6px 16px rgba(0,195,137,.4);z-index:6}
 /* modal */
@@ -172,7 +173,7 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
 .calendar-day-head{display:flex;align-items:center;justify-content:space-between;gap:3px;font-size:13px;font-weight:600}
 .calendar-day-head button{width:25px;height:25px;border-radius:50%;background:var(--green-bg);color:var(--green-d);font-size:18px;line-height:1}
 .calendar-events{display:flex;flex-direction:column;gap:3px;margin-top:5px}
-.calendar-event{display:block;width:100%;padding:3px 5px;border-radius:6px;background:var(--green-bg);color:var(--green-d);text-align:left;font-size:11px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.calendar-event{display:block;width:100%;padding:3px 5px;border-radius:6px;background:var(--green-bg);color:var(--green-d);text-align:left;text-decoration:none;font-size:11px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .calendar-event.out{background:var(--red-bg);color:var(--red)}
 .calendar-event.scheduled{background:var(--amber-bg);color:var(--amber)}
 .calendar-more{font-size:10px;color:var(--mute);padding-left:4px}
@@ -218,9 +219,9 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   .brand{display:flex;align-items:center;gap:12px;padding:5px 12px 30px;color:var(--ink)}
   .brand span{width:36px;height:36px;display:grid;place-items:center;border-radius:12px;background:var(--green);color:#fff;font-size:19px;font-weight:800;box-shadow:0 5px 14px rgba(0,195,137,.24)}
   .brand strong{font-size:21px;letter-spacing:-.04em}
-  .nav button{flex:none;width:100%;max-width:none;height:52px;flex-direction:row;justify-content:flex-start;gap:13px;padding:0 14px;border-radius:13px;color:var(--mute);font-size:14px;font-weight:550;transition:background .16s,color .16s}
-  .nav button:hover{background:var(--track);color:var(--ink)}
-  .nav button.on{background:var(--green-bg);color:var(--green-d);font-weight:700}
+  .nav a{flex:none;width:100%;max-width:none;height:52px;flex-direction:row;justify-content:flex-start;gap:13px;padding:0 14px;border-radius:13px;color:var(--mute);font-size:14px;font-weight:550;transition:background .16s,color .16s}
+  .nav a:hover{background:var(--track);color:var(--ink)}
+  .nav a.on{background:var(--green-bg);color:var(--green-d);font-weight:700}
   .nav svg{width:20px;height:20px}
   .fab{right:38px;bottom:34px;width:58px;height:58px;box-shadow:0 8px 24px rgba(0,195,137,.3);transition:transform .16s,box-shadow .16s}
   .fab:hover{transform:translateY(-2px);box-shadow:0 12px 28px rgba(0,195,137,.38)}
@@ -248,7 +249,7 @@ input,select{width:100%;padding:12px 14px;border-radius:12px;border:1px solid va
   .group-list{grid-template-columns:minmax(0,1fr)}
   .budget-group-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"income" "transfers" "spending";row-gap:26px}
 }
-@media (max-width:390px){.nav button{font-size:10px}.nav svg{width:23px;height:23px}.nav button span{letter-spacing:-.02em}}
+@media (max-width:390px){.nav a{font-size:10px}.nav svg{width:23px;height:23px}.nav a span{letter-spacing:-.02em}}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;transition:none!important}
 }

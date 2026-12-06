@@ -266,6 +266,11 @@ const groupBudget = (g, p = period(ui.off)) => r2(groupCats(g).reduce((a, c) => 
 
 /* ============ UI state ============ */
 const ui = { tab: 'budget', off: 0, dateRange: null, calendarMonth: iso(new Date(today().getFullYear(), today().getMonth(), 1)), range: 6, open: new Set(['g_income', ...(window.matchMedia('(min-width:900px)').matches ? ['g_transfers'] : [])]), openSubgroups: new Set(), q: '', fcat: null, accountFilter: null, selectedAccount: null, scrollByTab: {} };
+const startupRoute = new URLSearchParams(location.search);
+const validTabs = ['budget', 'tx', 'accounts', 'calendar', 'debit-orders', 'reports', 'settings'];
+if (validTabs.includes(startupRoute.get('tab'))) ui.tab = startupRoute.get('tab');
+ui.selectedAccount = startupRoute.get('account') || null;
+ui.fcat = startupRoute.get('category') || null;
 const app = $('#app');
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
@@ -453,9 +458,9 @@ function groupCard(g, t, p, isIncome, incLeft) {
       const subgroupBudget = budgetFor(s, p);
       return `<div class="subgroup-budget-row"><span class="subgroup-budget-name">${esc(s.name)}${scheduled ? `<span class="small mute subgroup-scheduled">${money(scheduled)} scheduled</span>` : ''}</span><span class="subgroup-budget-amount"><b class="num">${money(total)}</b><span class="mute small num"> / ${subgroupBudget > 0 ? money(subgroupBudget) : 'No budget'}</span></span><button class="icon-btn" data-action="edit-subgroup-budget" data-id="${esc(s.id)}" aria-label="Edit budget for ${esc(s.name)}">${pencil}</button></div>`;
     }).join('');
-    rows += `<div class="cat"><button class="grow" style="text-align:left" data-action="cat-tx" data-id="${c.id}">
+    rows += `<div class="cat"><a class="grow category-transactions-link" href="?tab=tx&amp;category=${encodeURIComponent(c.id)}" data-action="cat-tx" data-id="${esc(c.id)}">
       <div class="${a || b ? '' : 'mute'}"><span class="dot category-dot" style="background:${g.color}"></span>${esc(c.name)}${planned ? `<span class="small mute subgroup-scheduled">${money(planned)} scheduled</span>` : ''}</div>
-      ${b > 0 ? `<div class="bar"><i style="--bar-color:${g.color};width:${clamp(a / b, 0, 1) * 100}%"></i></div>` : ''}</button>
+      ${b > 0 ? `<div class="bar"><i style="--bar-color:${g.color};width:${clamp(a / b, 0, 1) * 100}%"></i></div>` : ''}</a>
       <div style="text-align:right">${b > 0 || a > 0 ? `<b class="num">${money(a)}</b>${b > 0 ? `<span class="mute small num"> / ${money(b)}</span>` : ''}` : `<span class="setbudget">Set budget</span>`}</div>
       <button class="edit" data-action="edit-budget" data-id="${c.id}" aria-label="Edit budget for ${esc(c.name)}">${pencil}</button></div>`;
     if (subs) {
@@ -501,9 +506,9 @@ function txList(list) {
     const c = cat(t.cat), g = c && grp(c.groupId), inc = dirOf(t) === 'in', other = t.link && S.tx.find(x => x.id === t.link);
     const subgroup = S.subgroups.find(s => s.id === t.subgroupId && s.catId === t.cat);
     const sub = [c ? c.name : 'Uncategorised', subgroup && subgroup.name, other ? '⇄ ' + (other.acct || 'linked') : t.acct].filter(Boolean).join(' · ');
-    out += `<button class="tx" data-action="edit-tx" data-id="${t.id}"><span class="dot" style="background:${g ? g.color : '#999'}"></span>
+    out += `<a class="tx" href="?tab=tx&amp;transaction=${encodeURIComponent(t.id)}" data-action="edit-tx" data-id="${esc(t.id)}"><span class="dot" style="background:${g ? g.color : '#999'}"></span>
       <span class="grow"><div>${esc(t.note || (c ? c.name : 'Uncategorised'))}</div><div class="small mute">${esc(sub)}</div></span>
-      <b class="num ${inc ? 'pos' : ''}">${inc ? '+' : '-'}${money(t.amount)}</b></button>`;
+      <b class="num ${inc ? 'pos' : ''}">${inc ? '+' : '-'}${money(t.amount)}</b></a>`;
   }
   return `<div class="small mute" style="margin:0 4px">${list.length} transactions · net ${money(net, true)}</div>` + out + '</div>';
 }
@@ -558,7 +563,7 @@ function calendarView() {
   for (const t of S.tx.filter(x => x.date >= monthS && x.date <= monthE)) {
     const c = cat(t.cat), label = t.note || (c && c.name) || 'Transaction';
     const sign = dirOf(t) === 'in' ? '+' : '−';
-    addEvent(t.date, `<button class="calendar-event ${dirOf(t) === 'in' ? 'in' : 'out'}" data-action="edit-tx" data-id="${esc(t.id)}" title="${esc(label)} · ${esc(t.acct || 'No account')}">${esc(sign + money(t.amount))} ${esc(label)}</button>`);
+    addEvent(t.date, `<a class="calendar-event ${dirOf(t) === 'in' ? 'in' : 'out'}" href="?tab=tx&amp;transaction=${encodeURIComponent(t.id)}" data-action="edit-tx" data-id="${esc(t.id)}" title="${esc(label)} · ${esc(t.acct || 'No account')}">${esc(sign + money(t.amount))} ${esc(label)}</a>`);
   }
   for (const o of debitOrderOccurrences({ s: monthS, e: monthE })) {
     addEvent(o.date, `<button class="calendar-event scheduled" data-action="edit-debit-order" data-id="${esc(o.id)}" title="Scheduled debit order · ${esc(o.acct || '')}">${esc(money(o.amount))} ${esc(o.name)}</button>`);
@@ -657,7 +662,7 @@ function settingsView() {
   <div class="card"><b>Accounts</b><div class="small mute" style="margin-bottom:6px">Use the arrows to set the account order used throughout the app. Configure debt accounts with their signed balance and allowed debt; transactions and transfers update balances automatically.</div>${S.accounts.map((a, i) => {
     const cfg = S.accountSettings[a] || {}, bal = accountBalance(a), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -bal), over = cfg.isDebt && limit > 0 && debt > limit;
     const details = cfg.isDebt ? `<div class="small ${over ? 'neg' : 'mute'}">Balance ${money(bal)} · Allowed debt ${limit ? money(limit) : 'not set'}${over ? ` · ${money(debt - limit)} over limit` : ''}</div>` : cfg.asOf ? `<div class="small mute">Cash balance ${money(bal)}</div>` : '<div class="small mute">Cash balance not set</div>';
-    return `<div class="account-setting"><div class="account-order"><button class="account-order-btn" data-action="move-account" data-index="${i}" data-direction="up" aria-label="Move ${esc(a)} up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="account-order-btn" data-action="move-account" data-index="${i}" data-direction="down" aria-label="Move ${esc(a)} down" ${i === S.accounts.length - 1 ? 'disabled' : ''}>↓</button></div><div class="grow"><b>${esc(a)}</b>${details}</div><button class="btn sm ghost" data-action="view-account" data-account="${esc(a)}">Activity</button><button class="btn sm ghost" data-action="configure-account" data-index="${i}">Configure</button></div>`;
+    return `<div class="account-setting"><div class="account-order"><button class="account-order-btn" data-action="move-account" data-index="${i}" data-direction="up" aria-label="Move ${esc(a)} up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="account-order-btn" data-action="move-account" data-index="${i}" data-direction="down" aria-label="Move ${esc(a)} down" ${i === S.accounts.length - 1 ? 'disabled' : ''}>↓</button></div><div class="grow"><b>${esc(a)}</b>${details}</div><a class="btn sm ghost" href="?tab=accounts&amp;account=${encodeURIComponent(a)}" data-action="view-account" data-account="${esc(a)}">Activity</a><button class="btn sm ghost" data-action="configure-account" data-index="${i}">Configure</button></div>`;
   }).join('')}
     <button class="btn ghost" data-action="add-account">Add account</button></div>
   <div class="card"><b>Categories</b><div class="small mute" style="margin-bottom:6px">Tap a group to rename it, add or remove categories.</div>${groups}
@@ -675,7 +680,7 @@ function settingsView() {
 const views = { budget: budgetView, tx: txView, accounts: accountsView, calendar: calendarView, 'debit-orders': debitOrdersView, reports: reportsView, settings: settingsView };
 function render() {
   app.innerHTML = views[ui.tab]();
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  document.querySelectorAll('#nav [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   $('#fab').style.display = ['settings', 'debit-orders', 'calendar'].includes(ui.tab) ? 'none' : '';
 }
 
@@ -1250,8 +1255,9 @@ document.addEventListener('dblclick', e => {
   const day = e.target.closest('.calendar-day[data-calendar-date]'); if (day) openCalendarActions(day.dataset.calendarDate);
 });
 document.addEventListener('click', e => {
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   const el = e.target.closest('[data-action]'); if (el) { const f = actions[el.dataset.action]; if (f) { e.preventDefault(); f(el); } return; }
-  const tab = e.target.closest('[data-tab]'); if (tab) navigateTab(tab.dataset.tab);
+  const tab = e.target.closest('[data-tab]'); if (tab) { e.preventDefault(); navigateTab(tab.dataset.tab); }
 });
 window.addEventListener('popstate', e => restoreNavigation(e.state));
 let backSwipe = null;
@@ -1416,6 +1422,11 @@ document.addEventListener('submit', async e => {
 
 history.replaceState(navigationState(), '');
 render();
+const startupTransaction = startupRoute.get('transaction');
+if (startupTransaction && ui.tab === 'tx') {
+  const transaction = S.tx.find(t => t.id === startupTransaction);
+  if (transaction) txForm(transaction.id);
+}
 initCloud();
 })();
 
