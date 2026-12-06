@@ -742,20 +742,23 @@ function catOptions(type, sel) {
 function subgroupOptions(catId, selected) {
   return `<option value="">No subgroup</option>${catSubgroups(catId).map(s => `<option value="${esc(s.id)}" ${s.id === selected ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}`;
 }
-function debitOrderForm(id, startDate) {
+function debitOrderForm(id, startDate, sourceTx = null) {
   const o = id ? S.debitOrders.find(x => x.id === id) : null;
   const cats = S.cats.filter(c => typeOf(c.id) === 'expense');
-  const selectedCat = o && cat(o.cat) ? o.cat : cats[0]?.id || '';
-  const accounts = accountNames(), defaultStart = startDate || (o && o.startDate) || period(0).s;
+  const selectedCat = o && cat(o.cat) ? o.cat : sourceTx && cat(sourceTx.cat) ? sourceTx.cat : cats[0]?.id || '';
+  const accounts = accountNames(), defaultStart = startDate || (o && o.startDate) || (sourceTx && sourceTx.date) || period(0).s;
+  const sourceTransactionId = sourceTx ? sourceTx.id : o && o.sourceTransactionId;
   openModal(`<h3>${o ? 'Edit' : 'Add'} debit order</h3><form data-form="debit-order" data-id="${o ? esc(o.id) : ''}">
-    <label for="do-name">Name</label><input id="do-name" name="name" required maxlength="60" value="${esc(o ? o.name : '')}" placeholder="e.g. Fibre">
+    ${sourceTransactionId ? `<input type="hidden" name="sourceTransactionId" value="${esc(sourceTransactionId)}">` : ''}
+    <label for="do-name">Name</label><input id="do-name" name="name" required maxlength="60" value="${esc(o ? o.name : sourceTx && sourceTx.note || '')}" placeholder="e.g. Fibre">
     <label for="do-start">Start date (dd/mm/yyyy)</label>${dateControl('do-start', 'startDate', defaultStart, true)}
     <label for="do-end">End date (optional, dd/mm/yyyy)</label>${dateControl('do-end', 'endDate', o && o.endDate || '')}<div class="small mute">Leave the end date blank if this debit order continues indefinitely.</div>
     <label for="do-day">Monthly run day</label><input id="do-day" name="day" type="number" min="1" max="31" step="1" required value="${o ? Number(o.day) : Number(defaultStart.slice(-2))}" placeholder="1–31">
-    <label for="do-amount">Amount (R)</label><input id="do-amount" name="amount" type="number" min="0.01" step="0.01" required value="${o ? Number(o.amount) : ''}">
-    <label for="do-account">From account</label><select id="do-account" name="acct" required><option value="" disabled ${!o || !o.acct ? 'selected' : ''}>Choose account</option>${accounts.map(a => `<option value="${esc(a)}" ${o && o.acct === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
+    <label for="do-amount">Amount (R)</label><input id="do-amount" name="amount" type="number" min="0.01" step="0.01" required value="${o ? Number(o.amount) : sourceTx ? Number(sourceTx.amount) : ''}">
+    <label for="do-account">From account</label><select id="do-account" name="acct" required><option value="" disabled ${!(o && o.acct) && !(sourceTx && sourceTx.acct) ? 'selected' : ''}>Choose account</option>${accounts.map(a => `<option value="${esc(a)}" ${(o && o.acct === a) || (!o && sourceTx && sourceTx.acct === a) ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
     <label for="do-cat">Budget category</label><select id="do-cat" name="cat" required>${cats.map(c => `<option value="${esc(c.id)}" ${c.id === selectedCat ? 'selected' : ''}>${esc(grp(c.groupId)?.name || '')} · ${esc(c.name)}</option>`).join('')}</select>
-    <label for="do-subgroup">Subgroup (optional)</label><select id="do-subgroup" name="subgroupId">${subgroupOptions(selectedCat, o && o.subgroupId)}</select>
+    <label for="do-subgroup">Subgroup (optional)</label><select id="do-subgroup" name="subgroupId">${subgroupOptions(selectedCat, o && o.subgroupId || sourceTx && sourceTx.subgroupId)}</select>
+    ${sourceTx ? '<div class="small mute">This repeats monthly from the transaction date. It creates a planned item only; future transactions are not added to your account automatically.</div>' : ''}
     <button class="btn" type="submit">${o ? 'Save changes' : 'Add debit order'}</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
   $('#do-cat').addEventListener('change', e => { $('#do-subgroup').innerHTML = subgroupOptions(e.target.value, null); });
 }
@@ -768,6 +771,8 @@ function simBox(t) {
 function txForm(id, defaultDate) {
   const t = id ? S.tx.find(x => x.id === id) : null;
   const type = t ? (['income', 'transfer'].includes(typeOf(t.cat)) ? typeOf(t.cat) : 'expense') : 'expense';
+  const canSchedule = !!(t && type === 'expense' && dirOf(t) === 'out');
+  const linkedOrder = canSchedule && S.debitOrders.find(o => o.sourceTransactionId === t.id);
   const types = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']];
   const defDate = t ? t.date : defaultDate || (() => { const p = period(ui.off); const td = today(); return iso(ui.off === 0 ? td : p.sd); })();
   const accountOpts = [`<option value="" ${!t || !t.acct ? 'selected' : ''} disabled>Choose account</option>`, ...accountNames().map(a => `<option value="${esc(a)}" ${t && t.acct === a ? 'selected' : ''}>${esc(a)}</option>`)].join('');
@@ -782,6 +787,7 @@ function txForm(id, defaultDate) {
     ${simBox(t)}
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px;margin-top:14px"><input type="checkbox" name="refund" style="width:auto" ${t && isRefund(t) ? 'checked' : ''}> Refund / money back (reduces spending)</label>
     <button class="btn" type="submit">Save</button>
+    ${canSchedule ? `<button class="btn ghost" type="button" data-action="create-order-from-tx" data-id="${esc(t.id)}">${linkedOrder ? 'Edit scheduled order' : 'Create debit / scheduled order'}</button>` : ''}
     ${t ? '<button class="btn danger" type="button" data-action="del-tx" data-id="' + t.id + '">Delete</button>' : ''}
     <button class="btn ghost" type="button" data-action="close">Cancel</button></form>`);
   styleSeg();
@@ -876,6 +882,13 @@ const actions = {
   'use-cloud-copy'() { if (cloudConflict) applyCloudRow(cloudConflict); else if (pendingInitialCloud) applyCloudRow(pendingInitialCloud); },
   'replace-cloud-copy'() { const row = cloudConflict || pendingInitialCloud; if (!row) return; cloudVersion = Number(row.revision); cloudConflict = pendingInitialCloud = null; cloudDirty = true; cloudMessage = 'Saving this device to the cloud…'; uploadCloud(); render(); },
   'edit-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id); if (t && t.link && S.tx.some(x => x.id === t.link)) transferForm(t.id); else txForm(el.dataset.id); },
+  'create-order-from-tx'(el) {
+    const t = S.tx.find(x => x.id === el.dataset.id);
+    if (!t || typeOf(t.cat) !== 'expense' || dirOf(t) !== 'out') return toast('Only outgoing expense transactions can become debit orders.');
+    const existing = S.debitOrders.find(o => o.sourceTransactionId === t.id);
+    if (existing) debitOrderForm(existing.id);
+    else debitOrderForm(null, t.date, t);
+  },
   'del-tx'(el) { const t = S.tx.find(x => x.id === el.dataset.id), linked = t && t.link; if (confirm(linked ? 'Delete both sides of this linked transfer?' : 'Delete this transaction?')) { S.tx = S.tx.filter(x => x.id !== el.dataset.id && (!linked || x.id !== linked)); save(); closeModal(); render(); } },
   'cat-tx'(el) { navigateTab('tx', { fcat: el.dataset.id, q: '', resetScroll: true }); },
   'clear-fcat'() { ui.fcat = null; render(); },
@@ -1440,7 +1453,13 @@ document.addEventListener('submit', async e => {
     if (!name || !BudgetCore.validIsoDate(d.startDate) || (d.endDate && !BudgetCore.validIsoDate(d.endDate)) || (d.endDate && d.endDate < d.startDate)) return alert('Enter a valid name and date range.');
     if (!Number.isInteger(day) || day < 1 || day > 31 || !(amount > 0) || !d.acct || !accountNames().includes(d.acct) || !c || typeOf(c.id) !== 'expense') return alert('Choose a valid monthly day, amount, account and spending category.');
     const sub = S.subgroups.find(s => s.id === d.subgroupId && s.catId === c.id);
-    const order = { id: id || uid(), name, day, amount, acct: d.acct, cat: c.id, startDate: d.startDate, ...(d.endDate ? { endDate: d.endDate } : {}), ...(sub ? { subgroupId: sub.id } : {}) };
+    const sourceTransactionId = String(d.sourceTransactionId || (id && S.debitOrders.find(x => x.id === id)?.sourceTransactionId) || '');
+    if (!id && sourceTransactionId) {
+      const source = S.tx.find(t => t.id === sourceTransactionId);
+      if (!source || typeOf(source.cat) !== 'expense' || dirOf(source) !== 'out') return alert('The source transaction is no longer an outgoing expense.');
+      if (S.debitOrders.some(x => x.sourceTransactionId === sourceTransactionId)) return alert('This transaction already has a scheduled order.');
+    }
+    const order = { id: id || uid(), name, day, amount, acct: d.acct, cat: c.id, startDate: d.startDate, ...(d.endDate ? { endDate: d.endDate } : {}), ...(sub ? { subgroupId: sub.id } : {}), ...(sourceTransactionId ? { sourceTransactionId } : {}) };
     if (id) { const i = S.debitOrders.findIndex(x => x.id === id); if (i >= 0) S.debitOrders[i] = order; else S.debitOrders.push(order); }
     else S.debitOrders.push(order);
   } else if (f.dataset.form === 'newsubgroup') {
