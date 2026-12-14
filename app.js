@@ -1131,7 +1131,7 @@ function parseStatement(text) {
     if (parseDate(r[1])) { kind = 'card'; const a = [3, 4].map(i => parseAmt(r[i])).find(isFinite); push(d0, r[2] || '', a === undefined ? NaN : a); }   // date, posted, description, amount
     else { kind = 'cheque'; push(d0, r[1] || '', parseAmt(r[2])); }                                                                                   // date, description, amount, balance
   }
-  if (!kind) return { err: 'Could not find Date and Amount columns. Expected headers like Date, Description, Amount, or a Nedbank statement export.' };
+  if (!kind) return { err: `Could not find Date and Amount columns. Expected headers like Date, Description, Amount, or a Nedbank statement export. First row: ${rows[0].map(x => x.trim()).join(' | ').slice(0, 240)}` };
   return { acct, sourceKey, items, bad, skipped, kind };
 }
 
