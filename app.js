@@ -1095,6 +1095,31 @@ function parseStatement(text) {
     items.push({ date, raw: raw.trim(), amount: Math.abs(r2(a)), dir: a > 0 ? 'in' : 'out' });
   };
   const h = rows[0].map(x => x.trim().toLowerCase()), find = (...k) => h.findIndex(x => k.some(y => x.includes(y)));
+  // Capitec transaction exports include both Posting Date and Transaction Date,
+  // separate Money In / Money Out values, and a Fee column that is informational
+  // (fees are already reflected in Money Out or Money In). Keep the account
+  // number masked and use Posting Date to match the bank statement ledger.
+  const iMoneyIn = h.indexOf('money in'), iMoneyOut = h.indexOf('money out');
+  if (iMoneyIn >= 0 && iMoneyOut >= 0) {
+    const iPosting = h.indexOf('posting date'), iTransaction = h.indexOf('transaction date');
+    const iDate = iPosting >= 0 ? iPosting : (iTransaction >= 0 ? iTransaction : find('date'));
+    const iDesc = h.indexOf('description');
+    const iAccount = h.indexOf('account');
+    if (iAccount >= 0) {
+      sourceKey = String(rows.slice(1).find(r => r[iAccount])?.[iAccount] || '').replace(/\D/g, '').slice(-4);
+      if (sourceKey) acct = `Capitec ••${sourceKey}`;
+    }
+    for (const r of rows.slice(1)) {
+      const incoming = parseAmt(r[iMoneyIn]), outgoing = parseAmt(r[iMoneyOut]);
+      const amount = Number.isFinite(incoming) && incoming !== 0 ? incoming :
+        (Number.isFinite(outgoing) && outgoing !== 0 ? outgoing : NaN);
+      if (Number.isFinite(amount) && amount !== 0) {
+        push(parseDate(r[iDate]), iDesc >= 0 ? r[iDesc] || '' : '', incoming !== 0 ? amount : -amount);
+        if (incoming === 0 && outgoing > 0) items[items.length - 1].amount = r2(outgoing);
+      } else push(parseDate(r[iDate]), iDesc >= 0 ? r[iDesc] || '' : '', NaN);
+    }
+    return { acct, sourceKey, items, bad, skipped, kind: 'capitec' };
+  }
   const iD = find('date'), iN = find('description', 'narrative', 'details', 'reference', 'memo', 'payee'), iA = find('amount'), iDr = find('debit'), iCr = find('credit');
   if (iD >= 0 && (iA >= 0 || iDr >= 0 || iCr >= 0)) {          // generic CSV with a header row
     for (const r of rows.slice(1)) push(parseDate(r[iD]), iN >= 0 ? r[iN] || '' : '', iA >= 0 ? parseAmt(r[iA]) : (parseAmt(r[iCr]) || 0) - (parseAmt(r[iDr]) || 0));
