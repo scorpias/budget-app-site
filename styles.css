@@ -131,6 +131,8 @@ svg text{fill:var(--mute);font-size:11px}
 .nav a span{white-space:normal;text-align:center;line-height:1.05}
 .nav svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .fab{position:fixed;right:max(18px,calc(50% - 302px));bottom:calc(var(--nav-h) + 18px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;background:var(--green);color:#fff;font-size:32px;line-height:1;box-shadow:0 6px 16px rgba(0,195,137,.4);z-index:6}
+.undo-button{position:fixed;left:max(18px,calc(50% - 302px));bottom:calc(var(--nav-h) + 26px + env(safe-area-inset-bottom));z-index:6;padding:12px 18px;border-radius:999px;background:var(--card);color:var(--ink);font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.16)}
+.undo-button:disabled{opacity:.5;box-shadow:none}
 /* modal */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;justify-content:center;z-index:20}
 .modal.open{display:flex}

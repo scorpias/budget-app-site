@@ -86,6 +86,8 @@ function ensureAccounts(st) {
 function ensureAppCollections(st) {
   if (!Array.isArray(st.subgroups)) st.subgroups = [];
   if (!Array.isArray(st.debitOrders)) st.debitOrders = [];
+  if (!Array.isArray(st.amountUndo)) st.amountUndo = [];
+  st.amountUndo = st.amountUndo.slice(-10);
   const standardColors = Object.fromEntries(GROUP_DEFS.map(([id, , , color]) => ['g_' + id, color]));
   for (const g of st.groups) if (standardColors[g.id]) g.color = standardColors[g.id];
   return st;
@@ -105,10 +107,75 @@ function load() {
   return defaults();
 }
 let saveWarned = false;
+const cloneData = value => JSON.parse(JSON.stringify(value));
+function amountState() {
+  const project = (rows, fields) => Object.fromEntries((rows || []).filter(x => x && x.id).map(x => [x.id, { fields: Object.fromEntries(fields.map(k => [k, { present: Object.prototype.hasOwnProperty.call(x, k), value: x[k] }])), row: cloneData(x) }]));
+  const settings = Object.fromEntries(Object.entries(S.accountSettings || {}).map(([k, v]) => [k, { fields: Object.fromEntries(['isDebt', 'openingBalance', 'allowedDebt', 'asOf'].map(f => [f, { present: !!v && Object.prototype.hasOwnProperty.call(v, f), value: v && v[f] }])), row: cloneData(v) }]));
+  return {
+    tx: project(S.tx, ['amount']),
+    debitOrders: project(S.debitOrders, ['amount']),
+    cats: project(S.cats, ['budget', 'budgetPeriods', 'budgetSchedule']),
+    accountSettings: settings
+  };
+}
+let lastAmountState = amountState(), applyingAmountUndo = false;
+function amountChange(before, after) {
+  const patch = {};
+  const fieldsByCollection = { tx: ['amount'], debitOrders: ['amount'], cats: ['budget', 'budgetPeriods', 'budgetSchedule'], accountSettings: ['isDebt', 'openingBalance', 'allowedDebt', 'asOf'] };
+  for (const [collection, fields] of Object.entries(fieldsByCollection)) {
+    const oldRows = before[collection] || {}, newRows = after[collection] || {}, changes = [];
+    for (const id of new Set([...Object.keys(oldRows), ...Object.keys(newRows)])) {
+      if (!(id in oldRows)) changes.push({ id, remove: true });
+      else if (!(id in newRows)) {
+        changes.push({ id, restore: oldRows[id].row });
+      } else {
+        const changed = fields.filter(f => JSON.stringify(oldRows[id].fields[f]) !== JSON.stringify(newRows[id].fields[f]));
+        if (changed.length) changes.push({ id, fields: Object.fromEntries(changed.map(f => [f, oldRows[id].fields[f]])) });
+      }
+    }
+    if (changes.length) patch[collection] = changes;
+  }
+  return Object.keys(patch).length ? patch : null;
+}
 function save() {
+  const current = amountState();
+  if (!applyingAmountUndo) {
+    const patch = amountChange(lastAmountState, current);
+    if (patch) S.amountUndo = [...(S.amountUndo || []), patch].slice(-10);
+  }
+  lastAmountState = current;
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { if (!saveWarned) { saveWarned = true; alert('Could not save to this browser (storage blocked or full). Export a backup from Settings.'); } }
   queueCloudSave();
+}
+function undoAmountChange() {
+  const patch = S.amountUndo && S.amountUndo.pop();
+  if (!patch) return;
+  for (const [collection, changes] of Object.entries(patch)) {
+    if (collection === 'accountSettings') {
+      for (const change of changes) {
+        if (change.remove) { delete S.accountSettings[change.id]; continue; }
+        if (change.restore) S.accountSettings[change.id] = change.restore;
+        else {
+          const cfg = S.accountSettings[change.id] || {};
+          for (const [field, value] of Object.entries(change.fields)) value.present ? cfg[field] = value.value : delete cfg[field];
+          S.accountSettings[change.id] = cfg;
+        }
+      }
+      continue;
+    }
+    for (const change of changes) {
+      const rows = S[collection], index = rows.findIndex(x => x.id === change.id);
+      if (change.remove) { if (index >= 0) rows.splice(index, 1); }
+      else if (change.restore) { if (index >= 0) rows[index] = change.restore; else rows.push(change.restore); }
+      else if (index >= 0) for (const [field, value] of Object.entries(change.fields)) value.present ? rows[index][field] = value.value : delete rows[index][field];
+    }
+  }
+  applyingAmountUndo = true;
+  lastAmountState = amountState();
+  save();
+  applyingAmountUndo = false;
+  render(); toast('Amount change undone');
 }
 
 
@@ -400,8 +467,8 @@ function availableBreakdown() {
     const cfg = S.accountSettings[name], amount = accountAvailable(name);
     if (!cfg) return `<button class="available-row untracked" data-action="available-account" data-account="${esc(name)}"><span><b>${esc(name)}</b><span class="small mute">Balance or debt limit not configured</span></span><span class="small mute">Set up →</span></button>`;
     const balance = accountBalance(name), debt = Math.max(0, -balance), limit = Number(cfg.allowedDebt) || 0;
-    const detail = cfg.isDebt ? `Unused credit · balance ${money(balance)} · limit ${limit ? money(limit) : 'not set'}` : 'Cash balance';
-    const over = cfg.isDebt && limit > 0 && debt > limit;
+    const detail = cfg.isDebt ? `Unused credit · balance ${money(balance)} · limit ${money(limit)}` : 'Cash balance';
+    const over = cfg.isDebt && debt > limit;
     return `<button class="available-row" data-action="available-account" data-account="${esc(name)}"><span><b>${esc(name)}</b><span class="small mute">${detail}${over ? ` · ${money(debt - limit)} over limit` : ''}</span></span><b class="num ${amount < 0 ? 'neg' : 'pos'}">${money(amount)}</b></button>`;
   }).join('');
   openModal(`<h3>Available by account</h3><div class="small mute">Cash balances plus unused credit. Select an account to see its transactions and balance.</div><div class="available-rows">${rows || '<div class="empty">Add an account and set its balance or credit limit to see it here.</div>'}</div><button class="btn ghost" type="button" data-action="close">Close</button>`);
@@ -533,7 +600,7 @@ function txView() {
     const spent = r2(list.filter(t => dirOf(t) !== 'in').reduce((n, t) => n + t.amount, 0));
     const cfg = S.accountSettings[account] || {}, balance = accountBalance(account), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -balance);
     summary = `<div class="grid2"><div class="card"><div class="small mute">Received this period</div><div class="big num pos">${money(received)}</div></div><div class="card"><div class="small mute">Spent this period</div><div class="big num">${money(spent)}</div></div></div>` +
-      (cfg.isDebt ? `<div class="card account-balance-card"><div><div class="small mute">Current balance</div><div class="big num ${limit > 0 && debt > limit ? 'neg' : ''}">${money(balance)}</div></div><div class="small mute">Allowed debt ${limit ? money(limit) : 'not set'}${limit > 0 && debt > limit ? ` · ${money(debt - limit)} over limit` : ''}</div></div>` : '');
+      (cfg.isDebt ? `<div class="card account-balance-card"><div><div class="small mute">Current balance</div><div class="big num ${debt > limit ? 'neg' : ''}">${money(balance)}</div></div><div class="small mute">Allowed debt ${money(limit)}${debt > limit ? ` · ${money(debt - limit)} over limit` : ''}</div></div>` : '');
   }
   return `${heading}${periodPicker(p)}${summary}
     <input class="search" id="q" type="search" placeholder="Search description, category or amount" value="${esc(ui.q)}">
@@ -567,10 +634,10 @@ function accountsView() {
   list.sort((a, b) => b.date.localeCompare(a.date) || (b.id > a.id ? 1 : -1));
   const received = r2(list.filter(t => dirOf(t) === 'in').reduce((n, t) => n + t.amount, 0));
   const spent = r2(list.filter(t => dirOf(t) !== 'in').reduce((n, t) => n + t.amount, 0));
-  const balance = accountBalance(account), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -balance), over = cfg.isDebt && limit > 0 && debt > limit;
+  const balance = accountBalance(account), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -balance), over = cfg.isDebt && debt > limit;
   const accountAvailable = cfg.isDebt ? Math.max(0, limit - debt) : balance;
   const balanceCard = cfg.isDebt
-    ? `<div class="card account-balance-card"><div><div class="small mute">Available Balance</div><div class="big num pos">${money(accountAvailable)}</div></div><div><div class="small mute">Current balance</div><div class="big num ${over ? 'neg' : ''}">${money(balance)}</div></div><div><div class="small mute">Allowed debt</div><div class="big num">${limit ? money(limit) : 'Not set'}</div>${over ? `<div class="small neg">${money(debt - limit)} over limit</div>` : ''}</div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Adjust balance</button></div>`
+    ? `<div class="card account-balance-card"><div><div class="small mute">Available Balance</div><div class="big num pos">${money(accountAvailable)}</div></div><div><div class="small mute">Current balance</div><div class="big num ${over ? 'neg' : ''}">${money(balance)}</div></div><div><div class="small mute">Allowed debt</div><div class="big num">${money(limit)}</div>${over ? `<div class="small neg">${money(debt - limit)} over limit</div>` : ''}</div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Adjust balance</button></div>`
     : `<div class="card account-balance-card"><div><div class="small mute">Available Balance</div><div class="big num ${accountAvailable < 0 ? 'neg' : 'pos'}">${money(accountAvailable)}</div></div><div><div class="small mute">Current cash balance</div><div class="big num ${balance < 0 ? 'neg' : ''}">${money(balance)}</div></div><button class="btn sm ghost" data-action="configure-account" data-account="${esc(account)}">Set or adjust balance</button></div>`;
   return `${pageBack()}<h1>Accounts</h1>
     <div class="selected-account-card"><label for="account-select">Selected account</label><select id="account-select">${names.map(a => `<option value="${esc(a)}" ${a === account ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>
@@ -704,8 +771,8 @@ function settingsView() {
     <label for="startDay">Period starts on the</label><select id="startDay">${startOpts}</select></div>
   ${syncPanel()}
   <div class="card"><b>Accounts</b><div class="small mute" style="margin-bottom:6px">Use the arrows to set the account order used throughout the app. Configure debt accounts with their signed balance and allowed debt; transactions and transfers update balances automatically.</div>${S.accounts.map((a, i) => {
-    const cfg = S.accountSettings[a] || {}, bal = accountBalance(a), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -bal), over = cfg.isDebt && limit > 0 && debt > limit;
-    const details = cfg.isDebt ? `<div class="small ${over ? 'neg' : 'mute'}">Balance ${money(bal)} · Allowed debt ${limit ? money(limit) : 'not set'}${over ? ` · ${money(debt - limit)} over limit` : ''}</div>` : cfg.asOf ? `<div class="small mute">Cash balance ${money(bal)}</div>` : '<div class="small mute">Cash balance not set</div>';
+    const cfg = S.accountSettings[a] || {}, bal = accountBalance(a), limit = Number(cfg.allowedDebt) || 0, debt = Math.max(0, -bal), over = cfg.isDebt && debt > limit;
+    const details = cfg.isDebt ? `<div class="small ${over ? 'neg' : 'mute'}">Balance ${money(bal)} · Allowed debt ${money(limit)}${over ? ` · ${money(debt - limit)} over limit` : ''}</div>` : cfg.asOf ? `<div class="small mute">Cash balance ${money(bal)}</div>` : '<div class="small mute">Cash balance not set</div>';
     return `<div class="account-setting"><div class="account-order"><button class="account-order-btn" data-action="move-account" data-index="${i}" data-direction="up" aria-label="Move ${esc(a)} up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="account-order-btn" data-action="move-account" data-index="${i}" data-direction="down" aria-label="Move ${esc(a)} down" ${i === S.accounts.length - 1 ? 'disabled' : ''}>↓</button></div><div class="grow"><b>${esc(a)}</b>${details}</div><a class="btn sm ghost" href="?tab=accounts&amp;account=${encodeURIComponent(a)}" data-action="view-account" data-account="${esc(a)}">Activity</a><button class="btn sm ghost" data-action="configure-account" data-index="${i}">Configure</button></div>`;
   }).join('')}
     <button class="btn ghost" data-action="add-account">Add account</button></div>
@@ -726,6 +793,8 @@ function render() {
   app.innerHTML = views[ui.tab]();
   document.querySelectorAll('#nav [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   $('#fab').style.display = ['settings', 'debit-orders', 'calendar'].includes(ui.tab) ? 'none' : '';
+  const undo = $('#undo-amount');
+  if (undo) { undo.disabled = !S.amountUndo.length; undo.textContent = `Undo${S.amountUndo.length ? ` · ${S.amountUndo.length}` : ''}`; }
 }
 
 /* ============ Modal ============ */
@@ -861,6 +930,7 @@ const actions = {
     if (list) list.classList.toggle('expanded', expanded);
   },
   'add-tx'() { addMenu(); },
+  'undo-amount'() { undoAmountChange(); },
   'add-normal-tx'() { txForm(); },
   'add-transfer'() { transferForm(); },
   'add-account'() { const name = prompt('New account name'); if (!name || !name.trim()) return; const n = name.trim().slice(0, 60); if (S.accounts.some(a => a.toLowerCase() === n.toLowerCase())) return alert('That account already exists.'); S.accounts.push(n); save(); render(); },
@@ -870,7 +940,7 @@ const actions = {
     <label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px"><input type="checkbox" name="isDebt" style="width:auto" ${cfg.isDebt ? 'checked' : ''}> Track this as a debt account</label>
     <label for="opening-balance">${cfg.asOf ? 'Current balance' : 'Opening balance'} (negative for debt)</label><input id="opening-balance" name="openingBalance" type="number" step="0.01" value="${Number(cfg.openingBalance) || 0}" placeholder="e.g. -25000">
     <label for="opening-date">Balance is as at end of (dd/mm/yyyy)</label>${dateControl('opening-date', 'asOf', cfg.asOf || iso(today()))}
-    <label for="allowed-debt">Allowed debt limit (R)</label><input id="allowed-debt" name="allowedDebt" type="number" min="0" step="0.01" value="${cfg.isDebt && Number(cfg.allowedDebt) ? Number(cfg.allowedDebt) : ''}" placeholder="e.g. 50000">
+    <label for="allowed-debt">Allowed debt limit (R)</label><input id="allowed-debt" name="allowedDebt" type="number" min="0" step="0.01" value="${cfg.isDebt ? (Number.isFinite(Number(cfg.allowedDebt)) ? Number(cfg.allowedDebt) : 0) : ''}" placeholder="e.g. 50000">
     <div class="small mute">This is the closing balance for the selected date. Transactions dated after it update the balance; transactions on that date are already included in this amount. For debt accounts, keep the balance negative; the allowed debt limit is separate.</div>
     <button class="btn" type="submit">Save account</button><button class="btn ghost" type="button" data-action="close">Cancel</button></form>`); },
   'view-account'(el) { ui.selectedAccount = el.dataset.account; navigateTab('accounts', { q: '', resetScroll: true }); },
