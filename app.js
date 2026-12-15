@@ -1089,10 +1089,10 @@ function parseStatement(text) {
   const numRow = rows.slice(0, 6).find(r => /account number/i.test(r[0])), dscRow = rows.slice(0, 6).find(r => /account description/i.test(r[0]));
   if (numRow) { sourceKey = String(numRow[1] || '').replace(/\D/g, '').slice(-4); acct = `${String(dscRow && dscRow[1] || 'Account').trim()} ••${sourceKey}`; }
   const items = []; let bad = 0, skipped = 0;
-  const push = (date, raw, a) => {
+  const push = (date, raw, a, matchDates = null) => {
     if (SKIP_ROW.test(raw.trim())) { skipped++; return; }
     if (!BudgetCore.validIsoDate(date) || !isFinite(a) || a === 0) { bad++; return; }
-    items.push({ date, raw: raw.trim(), amount: Math.abs(r2(a)), dir: a > 0 ? 'in' : 'out' });
+    items.push({ date, raw: raw.trim(), amount: Math.abs(r2(a)), dir: a > 0 ? 'in' : 'out', ...(matchDates ? { matchDates } : {}) });
   };
   const h = rows[0].map(x => x.trim().toLowerCase()), find = (...k) => h.findIndex(x => k.some(y => x.includes(y)));
   // Capitec exports use signed Money In / Money Out values. Fee is a separate
@@ -1112,18 +1112,19 @@ function parseStatement(text) {
     for (const r of rows.slice(1)) {
       const incoming = parseAmt(r[iMoneyIn]), outgoing = parseAmt(r[iMoneyOut]);
       const date = parseDate(r[iDate]), description = iDesc >= 0 ? r[iDesc] || '' : '';
+      const matchDates = [...new Set([date, iTransaction >= 0 ? parseDate(r[iTransaction]) : null].filter(d => BudgetCore.validIsoDate(d)))];
       const hasIncoming = Number.isFinite(incoming) && incoming !== 0;
       const hasOutgoing = Number.isFinite(outgoing) && outgoing !== 0;
       let movementCount = 0;
-      if (hasIncoming) { push(date, description, incoming); movementCount++; }
-      if (hasOutgoing) { push(date, description, -Math.abs(outgoing)); movementCount++; }
+      if (hasIncoming) { push(date, description, incoming, matchDates); movementCount++; }
+      if (hasOutgoing) { push(date, description, -Math.abs(outgoing), matchDates); movementCount++; }
       const fee = iFee >= 0 ? parseAmt(r[iFee]) : NaN;
       const hasFee = Number.isFinite(fee) && fee !== 0;
       if (hasFee) {
         // Keep the original description for fee-only rows so a previously
         // captured fee with the same date, amount and note is recognised as a duplicate.
         const feeNote = /\bfee\b/i.test(description) ? description : `Bank fee: ${description || 'Capitec charge'}`;
-        push(date, feeNote, fee);
+        push(date, feeNote, fee, matchDates);
         movementCount++;
       }
       if (!movementCount) push(date, description, NaN);
@@ -1198,7 +1199,12 @@ function importFiles(files) {
 }
 function importMapped(entries) {
   const key = (acct, date, amount, dir, note) => `${acct}|${date}|${amount}|${dir}|${String(note).toLowerCase()}`;
+  const amountKey = (acct, date, amount, dir) => `${acct}|${date}|${amount}|${dir}`;
   const seen = new Map(); for (const t of S.tx) { const k = key(t.acct || '', t.date, t.amount, dirOf(t), t.note || ''); seen.set(k, (seen.get(k) || 0) + 1); }
+  const manualAmounts = new Map(), matchedManualAmounts = new Map();
+  for (const t of S.tx) if (!t.sourceKey && t.acct) {
+    const k = amountKey(t.acct, t.date, t.amount, dirOf(t)); manualAmounts.set(k, (manualAmounts.get(k) || 0) + 1);
+  }
   const fresh = [], lines = []; let dup = 0, skipped = 0;
   for (const { name, st, account } of entries) {
     let n = 0; skipped += st.skipped + st.bad; const fileCounts = new Map();
@@ -1206,6 +1212,15 @@ function importMapped(entries) {
       const note = cleanNote(it.raw), k = key(account, it.date, it.amount, it.dir, note), occurrence = (fileCounts.get(k) || 0) + 1;
       fileCounts.set(k, occurrence);
       if (occurrence <= (seen.get(k) || 0)) { dup++; continue; }
+      const matchedManualDate = st.kind === 'capitec' && (it.matchDates || [it.date]).find(date => {
+        const candidate = amountKey(account, date, it.amount, it.dir);
+        return (matchedManualAmounts.get(candidate) || 0) < (manualAmounts.get(candidate) || 0);
+      });
+      if (matchedManualDate) {
+        const candidate = amountKey(account, matchedManualDate, it.amount, it.dir);
+        matchedManualAmounts.set(candidate, (matchedManualAmounts.get(candidate) || 0) + 1);
+        dup++; continue;
+      }
       fresh.push({ id: uid(), date: it.date, amount: it.amount, dir: it.dir, acct: account, ...(st.sourceKey ? { sourceKey: st.sourceKey } : {}), cat: suggestCat(it.raw, it.dir === 'in'), note }); n++;
     }
     for (const [k, count] of fileCounts) seen.set(k, Math.max(seen.get(k) || 0, count));
