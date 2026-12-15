@@ -1027,7 +1027,7 @@ const cleanAccount = s => String(s || '').trim().replace(/\d{5,}/g, n => `••
  * (learned rules) always take priority. Optional 3rd item limits a rule to money 'in' or 'out'. */
 const KEYWORD_RULES = [
   [/payment - thank you|debicheck|internet banking trans|^g3 /i, 'Transfers', 'in'],
-  [/unp\s*$|unpaid|declined|no funds alert|instant payment fee|payment fee|withdrawal fee|ssd withdrawal|sms notification|vat on fee|cross border|card fee|^pi\b/i, 'Transaction fees'],
+  [/unp\s*$|unpaid|declined|no funds alert|instant payment fee|payment fee|withdrawal fee|ssd withdrawal|sms notification|vat on fee|cross border|card fee|bank fee|authentication fee|approval fee|limit exceeded fee|^pi\b/i, 'Transaction fees'],
   [/facility fee|maintenance fee|monthly (account )?fee|service fee/i, 'Monthly account fees'],
   [/^interest\b|interest \d{2}\/\d{2}|overdraft interest|finance charge/i, 'Finance charges'],
   [/salary|wages|payroll|innate tech/i, 'Salaries & Wages'],
@@ -1095,15 +1095,15 @@ function parseStatement(text) {
     items.push({ date, raw: raw.trim(), amount: Math.abs(r2(a)), dir: a > 0 ? 'in' : 'out' });
   };
   const h = rows[0].map(x => x.trim().toLowerCase()), find = (...k) => h.findIndex(x => k.some(y => x.includes(y)));
-  // Capitec transaction exports include both Posting Date and Transaction Date,
-  // separate Money In / Money Out values, and a Fee column that is informational
-  // (fees are already reflected in Money Out or Money In). Keep the account
+  // Capitec exports use signed Money In / Money Out values. Fee is a separate
+  // balance movement, so import it as its own transaction. Keep the account
   // number masked and use Posting Date to match the bank statement ledger.
   const iMoneyIn = h.indexOf('money in'), iMoneyOut = h.indexOf('money out');
   if (iMoneyIn >= 0 && iMoneyOut >= 0) {
     const iPosting = h.indexOf('posting date'), iTransaction = h.indexOf('transaction date');
     const iDate = iPosting >= 0 ? iPosting : (iTransaction >= 0 ? iTransaction : find('date'));
     const iDesc = h.indexOf('description');
+    const iFee = h.indexOf('fee');
     const iAccount = h.indexOf('account');
     if (iAccount >= 0) {
       sourceKey = String(rows.slice(1).find(r => r[iAccount])?.[iAccount] || '').replace(/\D/g, '').slice(-4);
@@ -1111,12 +1111,22 @@ function parseStatement(text) {
     }
     for (const r of rows.slice(1)) {
       const incoming = parseAmt(r[iMoneyIn]), outgoing = parseAmt(r[iMoneyOut]);
-      const amount = Number.isFinite(incoming) && incoming !== 0 ? incoming :
-        (Number.isFinite(outgoing) && outgoing !== 0 ? outgoing : NaN);
-      if (Number.isFinite(amount) && amount !== 0) {
-        push(parseDate(r[iDate]), iDesc >= 0 ? r[iDesc] || '' : '', incoming !== 0 ? amount : -amount);
-        if (incoming === 0 && outgoing > 0) items[items.length - 1].amount = r2(outgoing);
-      } else push(parseDate(r[iDate]), iDesc >= 0 ? r[iDesc] || '' : '', NaN);
+      const date = parseDate(r[iDate]), description = iDesc >= 0 ? r[iDesc] || '' : '';
+      const hasIncoming = Number.isFinite(incoming) && incoming !== 0;
+      const hasOutgoing = Number.isFinite(outgoing) && outgoing !== 0;
+      let movementCount = 0;
+      if (hasIncoming) { push(date, description, incoming); movementCount++; }
+      if (hasOutgoing) { push(date, description, -Math.abs(outgoing)); movementCount++; }
+      const fee = iFee >= 0 ? parseAmt(r[iFee]) : NaN;
+      const hasFee = Number.isFinite(fee) && fee !== 0;
+      if (hasFee) {
+        // Keep the original description for fee-only rows so a previously
+        // captured fee with the same date, amount and note is recognised as a duplicate.
+        const feeNote = /\bfee\b/i.test(description) ? description : `Bank fee: ${description || 'Capitec charge'}`;
+        push(date, feeNote, fee);
+        movementCount++;
+      }
+      if (!movementCount) push(date, description, NaN);
     }
     return { acct, sourceKey, items, bad, skipped, kind: 'capitec' };
   }
